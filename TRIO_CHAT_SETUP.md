@@ -8,7 +8,8 @@ This is an isolated companion Firebase service for the 7-Eleven Trio chat. It mu
 - Short-lived signed download URLs for private attachments.
 - Separate Realtime Database and Storage rules. Only callers with the server-issued `trio` custom claim can read the chat.
 - 15 MB per-file upload limit.
-- Scheduled cleanup of messages and uploaded files older than 30 days.
+- App Check enforcement on the callable endpoints.
+- Scheduled hourly cleanup of messages and uploaded files older than 30 days.
 - Per-IP password-attempt throttling (five failed attempts in a rolling 15-minute window).
 
 The shared password is still a shared credential: anyone who learns it can enter. It does not prove that exactly three named people are using the room. For strict three-person identity, use three individual accounts instead.
@@ -23,13 +24,16 @@ In the new project:
 2. Create a Realtime Database in `asia-southeast1`.
 3. Create the default Cloud Storage bucket.
 4. Enable Firebase Authentication so custom-token sign-in can be used.
-5. Add the website host(s) to Authentication's authorized domains. Include `jhanz3474-cmyk.github.io` and the stable domain you intend to use for the A16 site. A temporary `trycloudflare.com` URL changes and is not suitable as a permanent authorized domain.
+5. Register the web app in Firebase App Check using reCAPTCHA Enterprise. Add the stable website hostname(s) allowed to use the app, then copy the reCAPTCHA Enterprise site key.
+6. Add the website host(s) to Authentication's authorized domains. Include `jhanz3474-cmyk.github.io` and the stable domain you intend to use for the A16 site. A temporary `trycloudflare.com` URL changes and is not suitable as a permanent authorized domain.
+
+App Check is enforced by both callable endpoints. The temporary Quick Tunnel hostname changes when the tunnel restarts, so it is not a suitable permanent App Check domain. Set up a stable hostname before launching the room.
 
 The new project's Database URL and Storage bucket must match the config copied in step 1.
 
 ## 2. Add the new project's web config to the feature branch
 
-In the root `index.html`, locate `TRIO_FIREBASE_CONFIG` and replace every `REPLACE_WITH...` value with values from the new project's Web app settings.
+In the root `index.html`, locate `TRIO_FIREBASE_CONFIG` and replace every `REPLACE_WITH...` value with values from the new project's Web app settings. Also replace `TRIO_APP_CHECK_SITE_KEY` with the new project's reCAPTCHA Enterprise site key.
 
 Do not paste the web config from the existing BSN 2A project here. Do not put the room password in `index.html`, a JSON file, GitHub Actions, or any other client-side file.
 
@@ -84,7 +88,7 @@ Cloud Functions and scheduled cleanup require the Firebase project to be on the 
 6. Confirm a non-Trio session cannot read the Trio Database or Storage paths.
 7. Confirm the scheduled cleanup function is deployed and has a successful execution before sharing the room.
 
-The cleanup job runs hourly. Messages are deleted by their server-side creation timestamp, and file objects are deleted based on Cloud Storage's creation time. Download URLs expire after 10 minutes. Deletion is permanent.
+The cleanup job runs hourly. Messages are written with Firebase server timestamps and deleted after the 30-day cutoff; expired messages are also hidden immediately in the browser. File objects are deleted based on Cloud Storage's creation time, and download URLs expire after 10 minutes. Deletion is permanent. Scheduled functions use Cloud Scheduler and are billed; check the current Firebase pricing before enabling the service.
 
 ## Important separation
 
