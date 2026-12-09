@@ -1,0 +1,16 @@
+{
+  "name": "bsn2a-a16-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A16-hosted backend for BSN 2A Notes and the 7-Eleven Trio room",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "socket.io": "^4.8.1"
+  }
+}
