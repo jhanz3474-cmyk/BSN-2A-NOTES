@@ -1,4 +1,4 @@
-const CACHE_VERSION = "nursing-duty-hub-v26-ai-key-fix";
+const CACHE_VERSION = "nursing-duty-hub-v27-trio-api-cache-bypass";
 const APP_CACHE = CACHE_VERSION + "-app";
 const RUNTIME_CACHE = CACHE_VERSION + "-runtime";
 
@@ -70,6 +70,19 @@ self.addEventListener("activate", event=>{
 
 self.addEventListener("fetch", event=>{
   const request = event.request;
+  const requestUrl = new URL(request.url);
+
+  // Never intercept API calls or non-GET requests. In particular, Cache.put()
+  // rejects POST requests, which can make a successful Trio login look like
+  // a network failure after the backend has already processed it.
+  if(
+    request.method !== "GET" ||
+    (requestUrl.origin === self.location.origin &&
+      (requestUrl.pathname.startsWith("/api/") ||
+       requestUrl.pathname.startsWith("/socket.io/")))
+  ){
+    return;
+  }
 
   // Navigation: always prefer the newest online page, then fall back to
   // the versioned offline app shell after a restart with no connection.

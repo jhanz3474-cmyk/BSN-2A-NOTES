@@ -1,0 +1,38 @@
+name: A16 backend syntax check
+
+on:
+  push:
+    branches:
+      - feature/self-hosted-trio-chat
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install
+      - name: Check server JavaScript syntax
+        working-directory: backend
+        run: npm run check
+      - name: Check embedded website module syntax
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("index.html").read_text(encoding="utf-8")
+          match = re.search(r'<script type="module">(.*?)</script>', html, re.DOTALL)
+          if not match:
+              raise SystemExit("Main JavaScript module not found in index.html")
+          Path("/tmp/bsn2a-inline-module.mjs").write_text(match.group(1), encoding="utf-8")
+          PY
+          node --check /tmp/bsn2a-inline-module.mjs
