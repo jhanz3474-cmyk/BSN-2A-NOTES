@@ -8,7 +8,7 @@ This directory contains a Node.js server that serves the existing website and pr
 - Termux
 - Internet connection for npm install and for remote access through Cloudflare Tunnel
 
-The chat uses Node's built-in `node:sqlite` module, so it does not need a native SQLite npm add-on. Messages and file uploads are stored under `backend/data/` and `backend/private-files/` on the A16.
+The chat uses Node's built-in `node:sqlite` module, so it does not need a native SQLite npm add-on. Messages and file uploads are stored privately outside the public website folder under `~/BSN2A_PRIVATE_DATA/` on the A16.
 
 ## First-time setup on the A16
 
@@ -68,7 +68,7 @@ Use the HTTPS URL printed by Cloudflare to access the website away from your Wi-
 - Messages and associated files older than 30 days are deleted hourly and once again at server startup.
 - The chat is not end-to-end encrypted. Use it for ordinary group conversation, not highly sensitive material.
 - The shared password lets anyone who knows it enter. Change it in `backend/.env` before sharing if it has been exposed; restart the server after changing it.
-- The A16 is the source of truth. The Trio chat is unavailable while the A16 or its internet connection is down. Back up `backend/data/` and `backend/private-files/` separately.
+- The A16 is the source of truth. The Trio chat is unavailable while the A16 or its internet connection is down. Back up `~/BSN2A_PRIVATE_DATA/` separately. It contains the SQLite database and private file uploads and is not committed to Git.
 
 ## Scope
 
