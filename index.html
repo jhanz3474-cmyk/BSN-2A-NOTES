@@ -7900,7 +7900,13 @@ window.enterTrioRoom=async function(){
     document.getElementById("trioLoginScreen").style.display="none";
     document.getElementById("loginScreen").style.display="none";
     document.getElementById("trioRoom").style.display="block";
-    await loadTrioHistory();
+    try{
+      await loadTrioHistory();
+    }catch(historyError){
+      console.error("Trio history load failed:",historyError);
+      const list=document.getElementById("trioChatMessages");
+      if(list)list.textContent="Chat history could not be loaded. Check the A16 server connection, then refresh.";
+    }
     if(typeof window.io!=="function")throw new Error("Chat connection library did not load. Refresh the page.");
     if(trioSocket)trioSocket.disconnect();
     trioSocket=window.io({transports:["websocket","polling"]});
