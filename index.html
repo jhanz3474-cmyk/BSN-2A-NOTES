@@ -7956,8 +7956,9 @@ window.exitTrioRoom=async function(){
   document.getElementById("trioRoom").style.display="none";
   document.getElementById("trioLoginScreen").style.display="none";
   document.getElementById("trioLoginPassword").value="";
-  document.getElementById("loginScreen").style.display="flex";
-  const trioLauncher=document.getElementById("trioFloatingButton");if(trioLauncher)trioLauncher.style.display="none";
+  document.getElementById("loginScreen").style.display=trioMainLoginWasHidden?"none":"flex";
+  const trioLauncher=document.getElementById("trioFloatingButton");
+  if(trioLauncher)trioLauncher.style.display=trioMainLoginWasHidden?"inline-flex":"none";
 };
 </script>
 
