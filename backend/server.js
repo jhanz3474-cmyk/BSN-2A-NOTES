@@ -10,8 +10,10 @@ import { Server as SocketIOServer } from "socket.io";
 
 const BACKEND_DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(BACKEND_DIR, "..");
-const DATA_DIR = path.join(BACKEND_DIR, "data");
-const UPLOAD_DIR = path.join(BACKEND_DIR, "private-files");
+// Keep all private chat data outside the public website/repository folder.
+const PRIVATE_DATA_ROOT = path.join(path.dirname(APP_ROOT), "BSN2A_PRIVATE_DATA");
+const DATA_DIR = PRIVATE_DATA_ROOT;
+const UPLOAD_DIR = path.join(PRIVATE_DATA_ROOT, "private-files");
 const ENV_FILE = path.join(BACKEND_DIR, ".env");
 
 function loadEnvFile() {
