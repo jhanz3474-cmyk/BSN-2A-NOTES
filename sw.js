@@ -1,4 +1,4 @@
-const CACHE_VERSION = "nursing-duty-hub-v26-ai-key-fix";
+const CACHE_VERSION = "nursing-duty-hub-v27-trio-api-cache-bypass";
 const APP_CACHE = CACHE_VERSION + "-app";
 const RUNTIME_CACHE = CACHE_VERSION + "-runtime";
 
