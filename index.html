@@ -7883,7 +7883,10 @@ function startTrioMessages(){
   list.replaceChildren();
   trioMessagesUnsubscribe = onValue(ref(trioDb,"trioChat/messages"),snapshot=>{
     const values = snapshot.val() || {};
-    const rows = Object.entries(values).sort((a,b)=>Number(a[1]?.createdAt||0)-Number(b[1]?.createdAt||0));
+    const expirationCutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const rows = Object.entries(values)
+      .filter(([,message]) => Number(message?.createdAt || 0) > expirationCutoff)
+      .sort((a,b)=>Number(a[1]?.createdAt||0)-Number(b[1]?.createdAt||0));
     list.replaceChildren();
     if(!rows.length){
       const empty = document.createElement("div");
@@ -7931,7 +7934,7 @@ window.sendTrioMessage = async function(){
     await push(ref(trioDb,"trioChat/messages"),{
       uid:trioAuth.currentUser.uid,
       sender:trioUserName || localStorage.getItem("bsn2aTrioDisplayName") || "Trio member",
-      createdAt:Date.now(),
+      createdAt:serverTimestamp(),
       text
     });
     input.value = "";
@@ -7955,7 +7958,7 @@ window.uploadTrioFile = async function(){
     await push(ref(trioDb,"trioChat/messages"),{
       uid:trioAuth.currentUser.uid,
       sender:trioUserName || "Trio member",
-      createdAt:Date.now(),
+      createdAt:serverTimestamp(),
       filePath:path,
       fileName:safeName,
       fileSize:file.size,
