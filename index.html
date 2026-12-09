@@ -2263,6 +2263,25 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 
 .memo-link-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .memo-link-card span{flex:1;min-width:180px;}
+
+/* A16-hosted 7-Eleven Trio chat */
+.trio-room{position:fixed;inset:0;z-index:10000;overflow:auto;padding:14px;background:var(--bg,#f5f6f8);color:var(--text,#202124)}
+.trio-card{width:min(880px,100%);min-height:70vh;margin:0 auto;background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.trio-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--border)}
+.trio-subtitle{color:var(--muted);font-size:12px;margin-top:3px}
+.trio-messages{height:min(62vh,620px);min-height:280px;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.trio-message{max-width:82%;padding:10px 12px;border:1px solid var(--border);border-radius:14px;background:var(--surface2);overflow-wrap:anywhere;white-space:pre-wrap}
+.trio-message.mine{align-self:flex-end;background:var(--primarySoft)}
+.trio-meta{font-size:10px;color:var(--muted);margin-bottom:5px}
+.trio-message-body{font-size:14px;line-height:1.45}
+.trio-message-file{display:inline-block;margin-top:7px;font-size:12px;color:var(--primary);font-weight:700}
+.trio-compose{padding:12px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr auto;gap:8px}
+.trio-compose textarea{min-height:46px;max-height:140px;resize:vertical}
+.trio-file-row{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.trio-notice{padding:10px 14px;color:var(--muted);font-size:11px;text-align:center}
+.trio-error{display:none;margin-top:9px;color:#c43c3c;font-size:12px}
+.trio-launch-button{position:fixed;left:16px;bottom:18px;z-index:9998;box-shadow:0 5px 18px rgba(0,0,0,.18)}
+@media(max-width:600px){.trio-room{padding:6px}.trio-card{min-height:85vh}.trio-message{max-width:94%}.trio-compose{grid-template-columns:1fr auto}}
 </style>
 </head>
 
@@ -2281,6 +2300,39 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
     <button class="btn primary" style="width:100%;" onclick="loginUser()">Enter Group 4</button>
     <button class="btn login-visitor" style="width:100%;" onclick="visitSiteOnly()">👀 Visit Site Only</button>
     <div class="visitor-access-note">Visitor mode gives access to School Notes only and does not require the group password.</div>
+
+<div id="trioLoginScreen" class="login-screen" style="display:none;z-index:10001;">
+  <div class="login-box">
+    <h2>🥤 7-Eleven Trio</h2>
+    <p>Enter your name and the Trio room password.</p>
+    <input id="trioLoginName" type="text" placeholder="Your name" autocomplete="name" maxlength="40">
+    <input id="trioLoginPassword" type="password" placeholder="Trio password" autocomplete="current-password" onkeydown="if(event.key==='Enter') enterTrioRoom()">
+    <button class="btn primary" style="width:100%;" onclick="enterTrioRoom()">Enter Trio Chat</button>
+    <button class="btn login-visitor" style="width:100%;" onclick="exitTrioRoom()">Back to main login</button>
+    <div id="trioLoginError" class="trio-error"></div>
+    <div class="visitor-access-note">Separate from BSN 2A Group 4. Messages and files expire after 30 days.</div>
+  </div>
+</div>
+<div id="trioRoom" class="trio-room" style="display:none;">
+  <div class="trio-card">
+    <div class="trio-head">
+      <div><strong>🥤 7-Eleven Trio</strong><div class="trio-subtitle">Private group chat · 30-day retention</div></div>
+      <button class="btn" onclick="exitTrioRoom()">Exit chat</button>
+    </div>
+    <div id="trioChatMessages" class="trio-messages" aria-live="polite"><div class="trio-notice">Sign in to load the conversation.</div></div>
+    <div class="trio-compose">
+      <textarea id="trioMessageInput" placeholder="Write a message…" maxlength="4000" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendTrioMessage();}"></textarea>
+      <button id="trioSendButton" class="btn primary" onclick="sendTrioMessage()">Send</button>
+      <div class="trio-file-row">
+        <input id="trioFileInput" type="file" aria-label="Choose a file">
+        <button id="trioUploadButton" class="btn" onclick="uploadTrioFile()">Upload file</button>
+        <span class="trio-subtitle">Maximum file size: 15 MB</span>
+      </div>
+    </div>
+    <div class="trio-notice">Messages and uploaded files are permanently deleted after 30 days. Keep your own copies of anything important.</div>
+  </div>
+</div>
+
     <div id="loginError" class="login-error"></div>
   </div>
 </div>
@@ -3398,6 +3450,7 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
      JAVASCRIPT
 ======================================================= -->
 
+<script src="/socket.io/socket.io.js"></script>
 <script type="module">
 
 /* =========================================================
@@ -7758,6 +7811,135 @@ window.addEventListener("pagehide",()=>{ stopPresence(); });
 
 migrateLegacyLayoutsOnce();
 
+
+/* =========================================================
+   A16-HOSTED 7-ELEVEN TRIO CHAT (no Firebase dependency)
+========================================================= */
+let trioSocket = null;
+let trioDisplayName = "";
+let trioAuthenticated = false;
+let trioMainLoginWasHidden = false;
+function trioShowError(message){
+  const node=document.getElementById("trioLoginError");
+  if(node){node.textContent=message;node.style.display="block";}
+}
+(function addTrioLoginButton(){
+  const login=document.getElementById("loginScreen");
+  if(!login)return;
+  const open=()=>{
+    document.getElementById("trioLoginScreen").style.display="flex";
+    document.getElementById("trioLoginName").focus();
+  };
+  if(!document.getElementById("trioEntryButton")){
+    const button=document.createElement("button");
+    button.id="trioEntryButton";button.className="btn login-visitor";button.style.width="100%";
+    button.textContent="🥤 7-Eleven Trio Chat";button.addEventListener("click",open);
+    const note=login.querySelector(".visitor-access-note");
+    if(note)note.insertAdjacentElement("afterend",button);
+  }
+  if(!document.getElementById("trioFloatingButton")){
+    const floating=document.createElement("button");
+    floating.id="trioFloatingButton";floating.className="btn primary trio-launch-button";
+    floating.textContent="🥤 Trio Chat";floating.addEventListener("click",open);
+    document.body.appendChild(floating);
+    const sync=()=>{floating.style.display=(login.style.display==="none" && document.getElementById("trioRoom").style.display!=="block" && document.getElementById("trioLoginScreen").style.display==="none")?"inline-flex":"none";};
+    new MutationObserver(sync).observe(login,{attributes:true,attributeFilter:["style"]});
+    new MutationObserver(sync).observe(document.getElementById("trioLoginScreen"),{attributes:true,attributeFilter:["style"]});
+    sync();
+  }
+})();
+function renderTrioMessage(message){
+  const list=document.getElementById("trioChatMessages");
+  if(!list || !message || !message.id)return;
+  if(list.querySelector('[data-message-id="'+CSS.escape(message.id)+'"]'))return;
+  const empty=list.querySelector(".trio-notice");if(empty)list.replaceChildren();
+  const bubble=document.createElement("div");
+  bubble.className="trio-message"+(message.displayName===trioDisplayName?" mine":"");
+  bubble.dataset.messageId=message.id;
+  const meta=document.createElement("div");meta.className="trio-meta";
+  const created=new Date(Number(message.createdAt)||Date.now());
+  meta.textContent=(message.displayName||"Trio member")+" · "+created.toLocaleString();
+  bubble.appendChild(meta);
+  if(message.text){const body=document.createElement("div");body.className="trio-message-body";body.textContent=message.text;bubble.appendChild(body);}
+  if(message.fileId){
+    const link=document.createElement("a");link.className="trio-message-file";link.href="/api/trio/files/"+encodeURIComponent(message.id);link.textContent="📎 "+(message.fileName||"Download attachment");link.target="_blank";link.rel="noopener noreferrer";bubble.appendChild(link);
+  }
+  list.appendChild(bubble);list.scrollTop=list.scrollHeight;
+}
+async function loadTrioHistory(){
+  const response=await fetch("/api/trio/messages",{credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)throw new Error("Could not load chat history.");
+  const data=await response.json();
+  const list=document.getElementById("trioChatMessages");list.replaceChildren();
+  if(!data.messages?.length){const empty=document.createElement("div");empty.className="trio-notice";empty.textContent="No messages yet. Start the conversation!";list.appendChild(empty);return;}
+  data.messages.forEach(renderTrioMessage);
+  list.scrollTop=list.scrollHeight;
+}
+window.enterTrioRoom=async function(){
+  const name=document.getElementById("trioLoginName").value.trim();
+  const password=document.getElementById("trioLoginPassword").value;
+  const button=document.querySelector("#trioLoginScreen button.primary");
+  const error=document.getElementById("trioLoginError");if(error)error.style.display="none";
+  if(!name){trioShowError("Please enter your name.");return;}
+  if(!password){trioShowError("Please enter the Trio password.");return;}
+  if(button)button.disabled=true;
+  try{
+    const response=await fetch("/api/trio/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({displayName:name,password}),cache:"no-store"});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||"Login failed.");
+    trioMainLoginWasHidden=document.getElementById("loginScreen").style.display==="none";
+    trioDisplayName=result.displayName||name;trioAuthenticated=true;
+    document.getElementById("trioLoginPassword").value="";
+    document.getElementById("trioLoginScreen").style.display="none";
+    document.getElementById("loginScreen").style.display="none";
+    document.getElementById("trioRoom").style.display="block";
+    await loadTrioHistory();
+    if(typeof window.io!=="function")throw new Error("Chat connection library did not load. Refresh the page.");
+    if(trioSocket)trioSocket.disconnect();
+    trioSocket=window.io({transports:["websocket","polling"]});
+    trioSocket.on("trio:history",messages=>{
+      const list=document.getElementById("trioChatMessages");list.replaceChildren();
+      if(!messages?.length){const empty=document.createElement("div");empty.className="trio-notice";empty.textContent="No messages yet. Start the conversation!";list.appendChild(empty);}
+      else messages.forEach(renderTrioMessage);
+      list.scrollTop=list.scrollHeight;
+    });
+    trioSocket.on("trio:message",renderTrioMessage);
+    trioSocket.on("connect_error",()=>trioShowError("Chat connection lost. Check that the A16 server is still running."));
+  }catch(err){trioShowError(err.message||"Could not enter the Trio chat.");}
+  finally{if(button)button.disabled=false;}
+};
+window.sendTrioMessage=function(){
+  const input=document.getElementById("trioMessageInput");const text=input.value.trim();
+  if(!text||!trioAuthenticated)return;
+  if(!trioSocket?.connected){alert("The chat server is not connected. Please try again.");return;}
+  const button=document.getElementById("trioSendButton");button.disabled=true;
+  trioSocket.emit("trio:send",{text},result=>{
+    button.disabled=false;
+    if(result?.ok)input.value="";else alert(result?.error||"Message was not sent.");
+  });
+};
+window.uploadTrioFile=async function(){
+  const input=document.getElementById("trioFileInput");const file=input.files?.[0];
+  if(!file)return alert("Choose a file first.");if(file.size>15*1024*1024)return alert("Files must be 15 MB or smaller.");
+  const button=document.getElementById("trioUploadButton");button.disabled=true;
+  try{
+    const form=new FormData();form.append("file",file);
+    const response=await fetch("/api/trio/upload",{method:"POST",credentials:"same-origin",body:form});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||"File upload failed.");
+    renderTrioMessage(result.message);input.value="";
+  }catch(err){alert(err.message||"File upload failed.");}
+  finally{button.disabled=false;}
+};
+window.exitTrioRoom=async function(){
+  try{await fetch("/api/trio/logout",{method:"POST",credentials:"same-origin"});}catch{}
+  trioAuthenticated=false;if(trioSocket){trioSocket.disconnect();trioSocket=null;}
+  document.getElementById("trioRoom").style.display="none";
+  document.getElementById("trioLoginScreen").style.display="none";
+  document.getElementById("trioLoginPassword").value="";
+  document.getElementById("loginScreen").style.display="flex";
+  const trioLauncher=document.getElementById("trioFloatingButton");if(trioLauncher)trioLauncher.style.display="none";
+};
 </script>
 
 </body>
