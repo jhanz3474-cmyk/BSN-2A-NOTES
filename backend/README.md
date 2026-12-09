@@ -58,40 +58,6 @@ cloudflared tunnel --url http://127.0.0.1:8080
 
 Use the HTTPS URL printed by Cloudflare to access the website away from your Wi-Fi. A Quick Tunnel URL changes when restarted. Do not share it until you have tested the Trio login and chat from a separate device. The server must remain running for the A16-hosted chat to work.
 
-## Free video and voice calls with LiveKit
-
-Trio can use LiveKit Cloud for three-person WebRTC calls. The A16 only creates short-lived join tokens and sends call invitations; it does not relay the audio/video streams.
-
-1. Create a free LiveKit Cloud project at https://cloud.livekit.io/ and open its project settings/API keys. Copy the secure WebSocket URL (beginning with `wss://`), API key, and API secret. Keep the API secret private.
-2. On the A16, add the three values to `backend/.env`. Do not put the API secret in `index.html`, GitHub, or this chat:
-
-```bash
-cd ~/BSN-2A-NOTES/backend
-read -rp "LiveKit secure WebSocket URL (wss://...): " LK_URL
-read -rp "LiveKit API key: " LK_KEY
-read -rsp "LiveKit API secret: " LK_SECRET; printf '\n'
-{
-  printf '\nLIVEKIT_URL=%s\n' "$LK_URL"
-  printf 'LIVEKIT_API_KEY=%s\n' "$LK_KEY"
-  printf 'LIVEKIT_API_SECRET=%s\n' "$LK_SECRET"
-} >> .env
-chmod 600 .env
-unset LK_URL LK_KEY LK_SECRET
-```
-
-3. Install the new server dependency and run the checks:
-
-```bash
-npm install
-npm run check
-```
-
-4. Restart the Node server with `npm start`. Keep Cloudflare Tunnel running in its separate Termux session. Open the Trio site using the current Cloudflare HTTPS address, then use **Video call** or **Voice call**. Participants must accept microphone/camera permissions and join the same Trio room. The browser uses the official LiveKit client SDK from jsDelivr; the API secret remains on the A16.
-
-The LiveKit Build plan currently includes 5,000 WebRTC participant-minutes and 50 GB downstream transfer per month. Free-plan metered limits are hard caps: when an allowance is exhausted, new requests fail until it resets; no automatic overage is charged on the Build plan. Check the current [LiveKit pricing](https://livekit.com/pricing) and [quota documentation](https://docs.livekit.io/deploy/admin/quotas-and-limits/) before relying on the allowance.
-
-Call media is sent through LiveKit Cloud, not stored on the A16. This feature does not record calls. A call requires internet access and a browser/device with working microphone and camera permissions. If the browser or network cannot connect directly, LiveKit's managed media network handles supported connectivity paths; the user still needs a reliable internet connection.
-
 ## Trio behavior
 
 - Password validation happens on the A16 server, not in browser JavaScript.
