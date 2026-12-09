@@ -7803,20 +7803,27 @@ const TRIO_REGION = "asia-southeast1";
 let trioApp = null, trioAuth = null, trioDb = null, trioStorage = null, trioFunctions = null;
 let trioMessagesUnsubscribe = null;
 let trioUserName = "";
+let trioPersistenceReady = Promise.resolve();
+let trioInitError = "";
 
 if (TRIO_CONFIGURED) {
-  trioApp = initializeApp(TRIO_FIREBASE_CONFIG, "BSN2ATrio");
-  initializeAppCheck(trioApp,{
-    provider:new ReCaptchaEnterpriseProvider(TRIO_APP_CHECK_SITE_KEY),
-    isTokenAutoRefreshEnabled:true
-  });
-  trioAuth = getAuth(trioApp);
-  trioDb = getDatabase(trioApp);
-  trioStorage = getStorage(trioApp);
-  trioFunctions = getFunctions(trioApp, TRIO_REGION);
-  setPersistence(trioAuth, browserSessionPersistence).catch(error =>
-    console.warn("Trio session persistence unavailable:", error)
-  );
+  try{
+    trioApp = initializeApp(TRIO_FIREBASE_CONFIG, "BSN2ATrio");
+    initializeAppCheck(trioApp,{
+      provider:new ReCaptchaEnterpriseProvider(TRIO_APP_CHECK_SITE_KEY),
+      isTokenAutoRefreshEnabled:true
+    });
+    trioAuth = getAuth(trioApp);
+    trioDb = getDatabase(trioApp);
+    trioStorage = getStorage(trioApp);
+    trioFunctions = getFunctions(trioApp, TRIO_REGION);
+    trioPersistenceReady = setPersistence(trioAuth, browserSessionPersistence).catch(error =>
+      console.warn("Trio session persistence unavailable:", error)
+    );
+  }catch(error){
+    trioInitError = "Trio Firebase setup could not start.";
+    console.error(trioInitError,error);
+  }
 }
 
 (function initTrioEntry(){
@@ -7853,8 +7860,8 @@ window.enterTrioRoom = async function(){
   const button = document.querySelector("#trioLoginScreen button.primary");
   if(!name){ trioError("Please enter your display name."); return; }
   if(!password){ trioError("Please enter the Trio room password."); return; }
-  if(!TRIO_CONFIGURED){
-    trioError("The separate Trio Firebase project is not configured yet. The main BSN 2A system is unchanged. Follow TRIO_CHAT_SETUP.md to connect the isolated service.");
+  if(!TRIO_CONFIGURED || !trioFunctions || !trioAuth){
+    trioError(trioInitError || "The separate Trio Firebase project is not configured yet. The main BSN 2A system is unchanged. Follow TRIO_CHAT_SETUP.md to connect the isolated service.");
     return;
   }
   if(button) button.disabled = true;
