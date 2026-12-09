@@ -2286,18 +2286,7 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 .trio-notice{padding:10px 14px;color:var(--muted);font-size:11px;text-align:center}
 .trio-error{display:none;margin-top:9px;color:#c43c3c;font-size:12px}
 .trio-launch-button{position:fixed;left:16px;bottom:18px;z-index:9998;box-shadow:0 5px 18px rgba(0,0,0,.18)}
-.trio-call-actions{display:flex;flex-wrap:wrap;gap:7px}
-.trio-call-panel{border-top:1px solid var(--border);padding:12px;background:var(--surface2)}
-.trio-call-status{font-size:12px;color:var(--muted);margin-bottom:9px}
-.trio-video-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:9px}
-.trio-video-tile{position:relative;min-width:0;min-height:155px;overflow:hidden;border-radius:12px;background:#17191f;color:#fff;display:flex;align-items:center;justify-content:center}
-.trio-video-element{display:block;width:100%;height:100%;max-height:340px;aspect-ratio:16/10;object-fit:cover;background:#17191f}
-.trio-video-name{position:absolute;left:8px;bottom:8px;padding:4px 7px;border-radius:6px;background:rgba(0,0,0,.58);font-size:11px;color:#fff;pointer-events:none}
-.trio-video-placeholder{font-size:13px;color:#d6d6d6;text-align:center;padding:14px}
-.trio-call-controls{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
-.trio-incoming-call{display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px;border:1px solid var(--primary);border-radius:10px;background:var(--primarySoft);margin:10px 12px;color:var(--text)}
-.trio-call-audio{display:none}
-@media(max-width:600px){.trio-room{padding:6px}.trio-card{min-height:85vh}.trio-message{max-width:94%}.trio-compose{grid-template-columns:1fr auto}.trio-call-actions{width:100%}.trio-head-actions{flex-direction:column;align-items:stretch}.trio-video-grid{grid-template-columns:1fr 1fr}.trio-video-tile{min-height:120px}}
+@media(max-width:600px){.trio-room{padding:6px}.trio-card{min-height:85vh}.trio-message{max-width:94%}.trio-compose{grid-template-columns:1fr auto}.trio-head-actions{flex-direction:column;align-items:stretch}}
 </style>
 </head>
 
@@ -2343,31 +2332,9 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
     <div class="trio-head">
       <div><strong>🥤 7-Eleven Trio</strong><div class="trio-subtitle">Private group chat · 30-day retention</div><div id="trioConnectionStatus" class="trio-connection-status">Connecting…</div></div>
       <div class="trio-head-actions">
-        <div class="trio-call-actions">
-          <button id="trioStartVideoCall" class="btn primary" onclick="startTrioCall('video')">📹 Video call</button>
-          <button id="trioStartVoiceCall" class="btn" onclick="startTrioCall('audio')">📞 Voice call</button>
-        </div>
         <button class="btn" onclick="clearTrioChat()">Clear Chat</button>
         <button class="btn" onclick="exitTrioRoom()">Exit chat</button>
       </div>
-    </div>
-    <div id="trioIncomingCall" class="trio-incoming-call" role="status">
-      <span id="trioIncomingCallText">Incoming Trio call</span>
-      <div class="trio-call-actions">
-        <button class="btn primary" onclick="acceptTrioCall()">Accept</button>
-        <button class="btn" onclick="declineTrioCall()">Decline</button>
-      </div>
-    </div>
-    <div id="trioCallPanel" class="trio-call-panel" style="display:none;">
-      <div id="trioCallStatus" class="trio-call-status">Connecting to call…</div>
-      <div id="trioVideoGrid" class="trio-video-grid"></div>
-      <div class="trio-call-controls">
-        <button id="trioMicButton" class="btn" onclick="toggleTrioMic()">Mute microphone</button>
-        <button id="trioCameraButton" class="btn" onclick="toggleTrioCamera()">Turn camera on</button>
-        <button id="trioPlaybackButton" class="btn" style="display:none" onclick="resumeTrioPlayback()">Enable speaker</button>
-        <button class="btn" onclick="leaveTrioCall()">Leave call</button>
-      </div>
-      <div id="trioCallAudio" class="trio-call-audio" aria-hidden="true"></div>
     </div>
     <div class="trio-compose">
       <textarea id="trioMessageInput" placeholder="Write a message…" maxlength="4000" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendTrioMessage();}"></textarea>
@@ -3493,7 +3460,6 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 ======================================================= -->
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
 <script type="module">
 
 /* =========================================================
@@ -7888,179 +7854,6 @@ let trioSocket = null;
 let trioDisplayName = "";
 let trioAuthenticated = false;
 let trioMainLoginWasHidden = false;
-let trioLiveKitRoom = null;
-let trioCallMicEnabled = false;
-let trioCallCameraEnabled = false;
-let trioPendingCallMode = "video";
-let trioCallJoining = false;
-
-function setTrioCallStatus(message){
-  const node=document.getElementById("trioCallStatus");
-  if(node)node.textContent=message;
-}
-function getTrioCallTile(identity,name){
-  const grid=document.getElementById("trioVideoGrid");
-  if(!grid)return null;
-  let tile=grid.querySelector('[data-call-identity="'+CSS.escape(identity)+'"]');
-  if(tile)return tile;
-  tile=document.createElement("div");tile.className="trio-video-tile";tile.dataset.callIdentity=identity;
-  const placeholder=document.createElement("div");placeholder.className="trio-video-placeholder";placeholder.textContent="🎙 "+(name||"Trio member");
-  const label=document.createElement("div");label.className="trio-video-name";label.textContent=name||"Trio member";
-  tile.append(placeholder,label);grid.appendChild(tile);return tile;
-}
-function attachTrioMediaTrack(track,participant,isLocal=false){
-  if(!track||!participant)return;
-  if(track.kind==="video"){
-    const tile=getTrioCallTile(participant.identity,participant.name|| (isLocal?"You":"Trio member"));
-    if(!tile)return;
-    tile.querySelector(".trio-video-placeholder")?.remove();
-    tile.querySelector("video")?.remove();
-    const video=track.attach();video.className="trio-video-element";video.autoplay=true;video.playsInline=true;video.muted=!!isLocal;
-    tile.insertBefore(video,tile.querySelector(".trio-video-name"));
-  }else if(track.kind==="audio"&&!isLocal){
-    const holder=document.getElementById("trioCallAudio");
-    const audio=track.attach();audio.autoplay=true;audio.playsInline=true;
-    if(holder)holder.appendChild(audio);
-  }
-}
-function detachTrioMediaTrack(track,participant,isLocal=false){
-  if(!track)return;
-  try{track.detach().forEach(element=>element.remove());}catch{}
-  if(track.kind==="video"&&participant){
-    const tile=document.querySelector('#trioVideoGrid [data-call-identity="'+CSS.escape(participant.identity)+'"]');
-    if(tile&&!tile.querySelector("video")){
-      const placeholder=document.createElement("div");placeholder.className="trio-video-placeholder";placeholder.textContent="🎙 "+(participant.name||(isLocal?"You":"Trio member"));
-      tile.insertBefore(placeholder,tile.querySelector(".trio-video-name"));
-    }
-  }
-}
-function showTrioPublishedLocalVideo(){
-  if(!trioLiveKitRoom)return;
-  const participant=trioLiveKitRoom.localParticipant;
-  getTrioCallTile(participant.identity,participant.name||"You");
-  for(const publication of participant.trackPublications.values()){
-    if(publication.track?.kind==="video")attachTrioMediaTrack(publication.track,participant,true);
-  }
-}
-function syncTrioCallButtons(){
-  const mic=document.getElementById("trioMicButton");
-  const camera=document.getElementById("trioCameraButton");
-  if(mic)mic.textContent=trioCallMicEnabled?"Mute microphone":"Unmute microphone";
-  if(camera)camera.textContent=trioCallCameraEnabled?"Turn camera off":"Turn camera on";
-  const active=!!trioLiveKitRoom||trioCallJoining;
-  ["trioStartVideoCall","trioStartVoiceCall"].forEach(id=>{const button=document.getElementById(id);if(button)button.disabled=active;});
-}
-function resetTrioCallUi(){
-  trioLiveKitRoom=null;trioCallJoining=false;trioCallMicEnabled=false;trioCallCameraEnabled=false;
-  const panel=document.getElementById("trioCallPanel");if(panel)panel.style.display="none";
-  const grid=document.getElementById("trioVideoGrid");if(grid)grid.replaceChildren();
-  const audio=document.getElementById("trioCallAudio");if(audio)audio.replaceChildren();
-  const playback=document.getElementById("trioPlaybackButton");if(playback)playback.style.display="none";
-  const incoming=document.getElementById("trioIncomingCall");if(incoming)incoming.style.display="none";
-  syncTrioCallButtons();
-}
-window.resumeTrioPlayback=async function(){
-  if(!trioLiveKitRoom)return;
-  try{
-    await trioLiveKitRoom.startAudio();
-    await trioLiveKitRoom.startVideo();
-    const button=document.getElementById("trioPlaybackButton");if(button)button.style.display="none";
-  }catch(error){alert("Could not enable call audio/video playback: "+error.message);}
-};
-async function joinTrioCall(mode="video",sendInvite=false){
-  if(trioLiveKitRoom||trioCallJoining)return;
-  const sdk=window.LivekitClient;
-  if(!sdk?.Room)throw new Error("The video-call library did not load. Check your internet connection and refresh.");
-  if(!trioSocket?.connected)throw new Error("The Trio chat connection is offline. Reconnect before starting a call.");
-  trioCallJoining=true;syncTrioCallButtons();
-  const panel=document.getElementById("trioCallPanel");if(panel)panel.style.display="block";
-  setTrioCallStatus("Requesting secure call access…");
-  let room=null;
-  try{
-    const response=await fetch("/api/trio/call/token",{method:"POST",credentials:"same-origin",cache:"no-store"});
-    const result=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(result.error||"Could not prepare the call.");
-    room=new sdk.Room({adaptiveStream:true,dynacast:true});
-    trioLiveKitRoom=room;
-    room.on(sdk.RoomEvent.TrackSubscribed,(track,publication,participant)=>attachTrioMediaTrack(track,participant,false));
-    room.on(sdk.RoomEvent.TrackUnsubscribed,(track,publication,participant)=>detachTrioMediaTrack(track,participant,false));
-    room.on(sdk.RoomEvent.ParticipantConnected,participant=>getTrioCallTile(participant.identity,participant.name||"Trio member"));
-    room.on(sdk.RoomEvent.ParticipantDisconnected,participant=>document.querySelector('#trioVideoGrid [data-call-identity="'+CSS.escape(participant.identity)+'"]')?.remove());
-    room.on(sdk.RoomEvent.Disconnected,()=>{if(trioLiveKitRoom===room){resetTrioCallUi();setTrioCallStatus("Call disconnected.");}});
-    room.on(sdk.RoomEvent.AudioPlaybackStatusChanged,()=>{
-      const button=document.getElementById("trioPlaybackButton");
-      if(button)button.style.display=room.canPlaybackAudio?"none":"inline-flex";
-    });
-    room.on(sdk.RoomEvent.LocalTrackPublished,(publication,participant)=>{
-      if(publication.track?.kind==="video")attachTrioMediaTrack(publication.track,participant,true);
-    });
-    setTrioCallStatus("Connecting to the call…");
-    await room.connect(result.serverUrl,result.token);
-    await room.localParticipant.setMicrophoneEnabled(true);
-    trioCallMicEnabled=true;
-    trioCallCameraEnabled=mode!=="audio";
-    if(trioCallCameraEnabled)await room.localParticipant.setCameraEnabled(true);
-    getTrioCallTile(room.localParticipant.identity,room.localParticipant.name||"You");
-    showTrioPublishedLocalVideo();
-    for(const participant of room.remoteParticipants.values()){
-      getTrioCallTile(participant.identity,participant.name||"Trio member");
-      for(const publication of participant.trackPublications.values())if(publication.track)attachTrioMediaTrack(publication.track,participant,false);
-    }
-    trioCallJoining=false;syncTrioCallButtons();
-    setTrioCallStatus(mode==="audio"?"Voice call connected.":"Video call connected.");
-    if(sendInvite)trioSocket.emit("trio:call-invite",{mode},()=>{});
-  }catch(error){
-    if(room){try{await room.disconnect();}catch{}}
-    resetTrioCallUi();
-    throw error;
-  }
-}
-window.startTrioCall=async function(mode="video"){
-  try{await joinTrioCall(mode,true);}
-  catch(error){alert(error.message||"Could not start the Trio call.");}
-};
-window.acceptTrioCall=async function(){
-  const incoming=document.getElementById("trioIncomingCall");if(incoming)incoming.style.display="none";
-  try{await joinTrioCall(trioPendingCallMode,false);}
-  catch(error){alert(error.message||"Could not join the Trio call.");}
-};
-window.declineTrioCall=function(){const incoming=document.getElementById("trioIncomingCall");if(incoming)incoming.style.display="none";};
-window.toggleTrioMic=async function(){
-  if(!trioLiveKitRoom)return;
-  try{trioCallMicEnabled=!trioCallMicEnabled;await trioLiveKitRoom.localParticipant.setMicrophoneEnabled(trioCallMicEnabled);syncTrioCallButtons();}
-  catch(error){trioCallMicEnabled=!trioCallMicEnabled;syncTrioCallButtons();alert("Could not change microphone: "+error.message);}
-};
-window.toggleTrioCamera=async function(){
-  if(!trioLiveKitRoom)return;
-  try{
-    trioCallCameraEnabled=!trioCallCameraEnabled;
-    await trioLiveKitRoom.localParticipant.setCameraEnabled(trioCallCameraEnabled);
-    if(trioCallCameraEnabled)showTrioPublishedLocalVideo();
-    else{
-      const identity=trioLiveKitRoom.localParticipant.identity;
-      const tile=document.querySelector('#trioVideoGrid [data-call-identity="'+CSS.escape(identity)+'"]');
-      tile?.querySelector("video")?.remove();
-      if(tile&&!tile.querySelector(".trio-video-placeholder")){
-        const placeholder=document.createElement("div");placeholder.className="trio-video-placeholder";placeholder.textContent="📷 Camera off";tile.insertBefore(placeholder,tile.querySelector(".trio-video-name"));
-      }
-    }
-    syncTrioCallButtons();
-  }catch(error){trioCallCameraEnabled=!trioCallCameraEnabled;syncTrioCallButtons();alert("Could not change camera: "+error.message);}
-};
-window.leaveTrioCall=async function(){
-  const room=trioLiveKitRoom;trioLiveKitRoom=null;
-  if(room){try{await room.disconnect();}catch(error){console.warn("Trio call disconnect:",error);}}
-  resetTrioCallUi();
-  setTrioCallStatus("You left the call.");
-};
-function handleTrioIncomingCall(payload){
-  if(trioLiveKitRoom||trioCallJoining)return;
-  trioPendingCallMode=payload?.mode==="audio"?"audio":"video";
-  const box=document.getElementById("trioIncomingCall");
-  const label=document.getElementById("trioIncomingCallText");
-  if(label)label.textContent=(payload?.from||"A Trio member")+" is inviting you to a "+(trioPendingCallMode==="audio"?"voice":"video")+" call.";
-  if(box)box.style.display="flex";
-}
 function trioShowError(message){
   const node=document.getElementById("trioLoginError");
   if(node){node.textContent=message;node.style.display="block";}
@@ -8210,7 +8003,6 @@ window.enterTrioRoom=async function(){
       list.scrollTop=list.scrollHeight;
     });
     trioSocket.on("trio:message",renderTrioMessage);
-    trioSocket.on("trio:incoming-call",handleTrioIncomingCall);
     trioSocket.on("trio:deleted",payload=>removeTrioMessage(payload?.id));
     trioSocket.on("trio:cleared",()=>showTrioEmptyMessage("Chat cleared. Start a new conversation!"));
     trioSocket.on("connect_error",()=>{
@@ -8244,7 +8036,6 @@ window.uploadTrioFile=async function(){
   finally{button.disabled=false;}
 };
 window.exitTrioRoom=async function(){
-  await leaveTrioCall();
   try{await fetch("/api/trio/logout",{method:"POST",credentials:"same-origin"});}catch{}
   trioAuthenticated=false;if(trioSocket){trioSocket.disconnect();trioSocket=null;}
   document.getElementById("trioRoom").style.display="none";
