@@ -77,6 +77,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_trio_sessions_expires_at ON trio_sessions(expires_at);
 `);
 
+// Add image MIME metadata without deleting existing messages or uploaded files.
+const trioMessageColumns = db.prepare("PRAGMA table_info(trio_messages)").all();
+if (!trioMessageColumns.some(column => column.name === "file_mime_type")) {
+  db.exec("ALTER TABLE trio_messages ADD COLUMN file_mime_type TEXT");
+}
+
 const app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
@@ -166,6 +172,27 @@ const insertMessage = db.prepare(`
   (id, session_id, display_name, text, file_id, file_name, file_size, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `);
+const insertFileMessage = db.prepare(`
+  INSERT INTO trio_messages
+  (id, session_id, display_name, text, file_id, file_name, file_size, file_mime_type, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+
+const SAFE_INLINE_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+function verifiedInlineImageMime(filePath, claimedMime) {
+  const mime = String(claimedMime || "").toLowerCase().split(";")[0].trim();
+  if (!SAFE_INLINE_IMAGE_MIMES.has(mime)) return "";
+  let header;
+  try { header = fs.readFileSync(filePath).subarray(0, 16); } catch { return ""; }
+
+  const signatures = {
+    "image/jpeg": header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff,
+    "image/png": header.length >= 8 && header.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a])),
+    "image/gif": header.subarray(0, 6).toString("ascii") === "GIF87a" || header.subarray(0, 6).toString("ascii") === "GIF89a",
+    "image/webp": header.length >= 12 && header.subarray(0, 4).toString("ascii") === "RIFF" && header.subarray(8, 12).toString("ascii") === "WEBP"
+  };
+  return signatures[mime] ? mime : "";
+}
 function publicMessage(row) {
   return {
     id: row.id,
@@ -174,6 +201,7 @@ function publicMessage(row) {
     fileId: row.file_id || "",
     fileName: row.file_name || "",
     fileSize: Number(row.file_size || 0),
+    fileMimeType: row.file_mime_type || "",
     createdAt: Number(row.created_at)
   };
 }
@@ -240,7 +268,8 @@ app.post("/api/trio/upload", requireTrio, upload.single("file"), (req, res) => {
   const originalName = path.basename(req.file.originalname || "attachment").replace(/[\u0000-\u001f]/g, "").slice(0, 120) || "attachment";
   const now = Date.now();
   const id = crypto.randomUUID();
-  insertMessage.run(
+  const inlineImageMime = verifiedInlineImageMime(req.file.path, req.file.mimetype);
+  insertFileMessage.run(
     id,
     req.trioSession.id,
     req.trioSession.displayName,
@@ -248,6 +277,7 @@ app.post("/api/trio/upload", requireTrio, upload.single("file"), (req, res) => {
     fileId,
     originalName,
     req.file.size,
+    inlineImageMime || null,
     now
   );
   const row = db.prepare("SELECT * FROM trio_messages WHERE id = ?").get(id);
@@ -262,7 +292,20 @@ app.get("/api/trio/files/:id", requireTrio, (req, res) => {
   if (!row) return res.status(404).json({ error: "This attachment may have expired." });
   const filePath = path.join(UPLOAD_DIR, row.file_id);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: "File not found." });
-  res.download(filePath, row.file_name || "attachment");
+
+  // Only signature-verified raster images are shown inline. All other files
+  // keep the safer attachment/download behavior.
+  if (SAFE_INLINE_IMAGE_MIMES.has(row.file_mime_type || "")) {
+    res.set({
+      "Content-Type": row.file_mime_type,
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, no-store"
+    });
+    return res.sendFile(filePath);
+  }
+  return res.download(filePath, row.file_name || "attachment");
 });
 
 io.use((socket, next) => {
