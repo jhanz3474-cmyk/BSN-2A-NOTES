@@ -2263,11 +2263,19 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 
 .memo-link-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .memo-link-card span{flex:1;min-width:180px;}
+
+/* 7-Eleven Trio room UI */
+.trio-room{max-width:880px;margin:0 auto;padding:16px}.trio-card{background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden}.trio-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--border)}.trio-subtitle{color:var(--muted);font-size:12px;margin-top:3px}.trio-messages{height:min(55vh,560px);min-height:260px;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}.trio-message{max-width:82%;padding:10px 12px;border:1px solid var(--border);border-radius:14px;background:var(--surface2);overflow-wrap:anywhere}.trio-message.mine{align-self:flex-end;background:var(--primarySoft)}.trio-meta{font-size:10px;color:var(--muted);margin-bottom:4px}.trio-compose{padding:12px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr auto;gap:8px}.trio-compose textarea{min-height:44px;max-height:120px;resize:vertical}.trio-notice{padding:10px 14px;color:var(--muted);font-size:11px}.trio-gate{max-width:420px;margin:28px auto;padding:20px;border:1px solid var(--border);border-radius:16px;background:var(--card)}@media(max-width:600px){.trio-room{padding:8px}.trio-message{max-width:92%}}
 </style>
 </head>
 
 
 <body>
+
+<!-- 7-Eleven Trio entry and isolated chat UI (backend pending) -->
+<div id="trioLoginScreen" class="login-screen" style="display:none;z-index:10001;"><div class="login-box"><h2>🥤 7-Eleven Trio</h2><p>Enter the private room password to continue.</p><input id="trioLoginPassword" type="password" placeholder="Trio room password" autocomplete="current-password" onkeydown="if(event.key==='Enter') enterTrioRoom()"><button class="btn primary" style="width:100%;" onclick="enterTrioRoom()">Enter Trio Chat</button><button class="btn login-visitor" style="width:100%;" onclick="exitTrioRoom()">Back to main login</button><div id="trioLoginError" class="login-error"></div><div class="visitor-access-note">Separate from the BSN 2A group.</div></div></div>
+<div id="trioRoom" class="trio-room" style="display:none;"><div class="trio-card"><div class="trio-head"><div><strong>🥤 7-Eleven Trio</strong><div class="trio-subtitle">Private group conversation</div></div><button class="btn" onclick="exitTrioRoom()">Exit</button></div><div id="trioChatMessages" class="trio-messages" aria-live="polite"><div class="trio-notice">Secure chat service has not been connected yet.</div></div><div class="trio-compose"><textarea id="trioMessageInput" placeholder="Write a message…" maxlength="4000"></textarea><button class="btn primary" onclick="sendTrioMessage()">Send</button><div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><input id="trioFileInput" type="file" aria-label="Attach a file"><button class="btn" onclick="uploadTrioFile()">Attach file</button></div></div><div class="trio-notice">Planned retention: 30 days. Automatic permanent deletion must be configured on the secure backend before chat is enabled.</div></div></div>
+
 
 <!-- =======================================================
      GROUP LOGIN
@@ -7758,6 +7766,15 @@ window.addEventListener("pagehide",()=>{ stopPresence(); });
 
 migrateLegacyLayoutsOnce();
 
+
+/* 7-Eleven Trio staging: no shared password is embedded in public JS.
+   Backend authentication, isolated database/storage rules and scheduled
+   cleanup are required before this chat can accept credentials or data. */
+(function initTrioEntry(){const login=document.getElementById("loginScreen");if(!login||document.getElementById("trioEntryButton"))return;const button=document.createElement("button");button.id="trioEntryButton";button.className="btn login-visitor";button.style.width="100%";button.textContent="🥤 7-Eleven Trio Chat";button.addEventListener("click",()=>{document.getElementById("trioLoginScreen").style.display="flex";document.getElementById("trioLoginPassword").focus();});const note=login.querySelector(".visitor-access-note");if(note)note.insertAdjacentElement("afterend",button);})();
+window.enterTrioRoom=function(){const error=document.getElementById("trioLoginError");error.textContent="Secure Trio access is not configured yet. No password has been accepted and no chat data is exposed.";error.style.display="block";};
+window.exitTrioRoom=function(){document.getElementById("trioRoom").style.display="none";document.getElementById("trioLoginScreen").style.display="none";document.getElementById("trioLoginPassword").value="";document.getElementById("loginScreen").style.display="flex";};
+window.sendTrioMessage=function(){alert("Secure Trio chat is not connected yet. Your message has not been sent.");};
+window.uploadTrioFile=function(){alert("Secure Trio uploads are not enabled yet. No file has been uploaded.");};
 </script>
 
 </body>
