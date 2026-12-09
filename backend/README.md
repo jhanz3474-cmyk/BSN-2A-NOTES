@@ -69,11 +69,11 @@ Trio can use LiveKit Cloud for three-person WebRTC calls. The A16 only creates s
 cd ~/BSN-2A-NOTES/backend
 read -rp "LiveKit secure WebSocket URL (wss://...): " LK_URL
 read -rp "LiveKit API key: " LK_KEY
-read -rsp "LiveKit API secret: " LK_SECRET; printf '\\n'
+read -rsp "LiveKit API secret: " LK_SECRET; printf '\n'
 {
-  printf '\\nLIVEKIT_URL=%s\\n' "$LK_URL"
-  printf 'LIVEKIT_API_KEY=%s\\n' "$LK_KEY"
-  printf 'LIVEKIT_API_SECRET=%s\\n' "$LK_SECRET"
+  printf '\nLIVEKIT_URL=%s\n' "$LK_URL"
+  printf 'LIVEKIT_API_KEY=%s\n' "$LK_KEY"
+  printf 'LIVEKIT_API_SECRET=%s\n' "$LK_SECRET"
 } >> .env
 chmod 600 .env
 unset LK_URL LK_KEY LK_SECRET
