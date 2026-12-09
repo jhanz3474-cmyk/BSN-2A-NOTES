@@ -1,0 +1,19 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isTrioMember() {
+      return request.auth != null && request.auth.token.trio == true;
+    }
+
+    match /trio-files/{uid}/{fileName} {
+      allow read: if isTrioMember();
+      allow write: if isTrioMember()
+                   && request.auth.uid == uid
+                   && resource == null
+                   && request.resource != null
+                   && request.resource.size > 0
+                   && request.resource.size <= 15 * 1024 * 1024
+                   && request.resource.contentType != null;
+    }
+  }
+}

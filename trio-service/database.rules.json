@@ -1,0 +1,16 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "trioChat": {
+      ".read": "auth !== null && auth.token.trio === true",
+      "messages": {
+        ".indexOn": ["createdAt"],
+        "$messageId": {
+          ".write": "auth !== null && auth.token.trio === true && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['uid', 'sender', 'createdAt']) && newData.child('uid').val() === auth.uid && newData.child('sender').isString() && newData.child('sender').val().length > 0 && newData.child('sender').val().length <= 40 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 2000 && newData.child('createdAt').val() >= now - 600000 && ((newData.child('text').exists() && newData.numChildren() === 4 && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 4000) || (newData.child('filePath').exists() && newData.numChildren() === 7 && newData.child('filePath').isString() && newData.child('filePath').val().beginsWith('trio-files/' + auth.uid + '/') && newData.child('fileName').isString() && newData.child('fileName').val().length <= 100 && newData.child('fileSize').isNumber() && newData.child('fileSize').val() > 0 && newData.child('fileSize').val() <= 15728640 && newData.child('fileType').isString() && newData.child('fileType').val().length <= 120))"
+        }
+      }
+    }
+  }
+}
