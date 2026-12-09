@@ -179,19 +179,32 @@ const insertFileMessage = db.prepare(`
 `);
 
 const SAFE_INLINE_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
-function verifiedInlineImageMime(filePath, claimedMime) {
-  const mime = String(claimedMime || "").toLowerCase().split(";")[0].trim();
-  if (!SAFE_INLINE_IMAGE_MIMES.has(mime)) return "";
-  let header;
-  try { header = fs.readFileSync(filePath).subarray(0, 16); } catch { return ""; }
+function detectInlineImageMime(filePath) {
+  let descriptor;
+  try {
+    descriptor = fs.openSync(filePath, "r");
+    const header = Buffer.alloc(16);
+    const bytesRead = fs.readSync(descriptor, header, 0, header.length, 0);
+    const bytes = header.subarray(0, bytesRead);
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+    if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))) return "image/png";
+    if (bytes.subarray(0, 6).toString("ascii") === "GIF87a" || bytes.subarray(0, 6).toString("ascii") === "GIF89a") return "image/gif";
+    if (bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+    return "";
+  } catch {
+    return "";
+  } finally {
+    if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} }
+  }
+}
 
-  const signatures = {
-    "image/jpeg": header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff,
-    "image/png": header.length >= 8 && header.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a])),
-    "image/gif": header.subarray(0, 6).toString("ascii") === "GIF87a" || header.subarray(0, 6).toString("ascii") === "GIF89a",
-    "image/webp": header.length >= 12 && header.subarray(0, 4).toString("ascii") === "RIFF" && header.subarray(8, 12).toString("ascii") === "WEBP"
-  };
-  return signatures[mime] ? mime : "";
+// Backfill safe previews for photos uploaded before MIME metadata was added.
+const oldImageRows = db.prepare("SELECT id, file_id FROM trio_messages WHERE file_id IS NOT NULL AND file_mime_type IS NULL").all();
+const saveImageMime = db.prepare("UPDATE trio_messages SET file_mime_type = ? WHERE id = ?");
+for (const row of oldImageRows) {
+  if (!/^[0-9a-f-]{36}$/i.test(row.file_id || "")) continue;
+  const detectedMime = detectInlineImageMime(path.join(UPLOAD_DIR, row.file_id));
+  if (detectedMime) saveImageMime.run(detectedMime, row.id);
 }
 function publicMessage(row) {
   return {
@@ -268,7 +281,7 @@ app.post("/api/trio/upload", requireTrio, upload.single("file"), (req, res) => {
   const originalName = path.basename(req.file.originalname || "attachment").replace(/[\u0000-\u001f]/g, "").slice(0, 120) || "attachment";
   const now = Date.now();
   const id = crypto.randomUUID();
-  const inlineImageMime = verifiedInlineImageMime(req.file.path, req.file.mimetype);
+  const inlineImageMime = detectInlineImageMime(req.file.path);
   insertFileMessage.run(
     id,
     req.trioSession.id,
@@ -288,7 +301,7 @@ app.post("/api/trio/upload", requireTrio, upload.single("file"), (req, res) => {
 
 app.get("/api/trio/files/:id", requireTrio, (req, res) => {
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).end();
-  const row = db.prepare("SELECT file_id, file_name FROM trio_messages WHERE id = ? AND file_id IS NOT NULL").get(req.params.id);
+  const row = db.prepare("SELECT file_id, file_name, file_mime_type FROM trio_messages WHERE id = ? AND file_id IS NOT NULL").get(req.params.id);
   if (!row) return res.status(404).json({ error: "This attachment may have expired." });
   const filePath = path.join(UPLOAD_DIR, row.file_id);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: "File not found." });
@@ -306,6 +319,36 @@ app.get("/api/trio/files/:id", requireTrio, (req, res) => {
     return res.sendFile(filePath);
   }
   return res.download(filePath, row.file_name || "attachment");
+});
+
+// Every authenticated Trio member may remove any message or attachment.
+app.delete("/api/trio/messages/:id", requireTrio, (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: "Invalid message ID." });
+  const row = db.prepare("SELECT file_id FROM trio_messages WHERE id = ?").get(id);
+  if (!row) return res.status(404).json({ error: "That message was already deleted." });
+
+  db.prepare("DELETE FROM trio_messages WHERE id = ?").run(id);
+  if (row.file_id && /^[0-9a-f-]{36}$/i.test(row.file_id)) {
+    try { fs.unlinkSync(path.join(UPLOAD_DIR, row.file_id)); }
+    catch (error) { if (error.code !== "ENOENT") console.warn("Could not remove deleted Trio attachment:", error.message); }
+  }
+  io.emit("trio:deleted", { id });
+  res.json({ ok: true, id });
+});
+
+// Clear the entire conversation and all uploaded files for every member.
+app.delete("/api/trio/messages", requireTrio, (_req, res) => {
+  const rows = db.prepare("SELECT file_id FROM trio_messages WHERE file_id IS NOT NULL").all();
+  db.prepare("DELETE FROM trio_messages").run();
+  let deletedFiles = 0;
+  for (const row of rows) {
+    if (!/^[0-9a-f-]{36}$/i.test(row.file_id || "")) continue;
+    try { fs.unlinkSync(path.join(UPLOAD_DIR, row.file_id)); deletedFiles++; }
+    catch (error) { if (error.code !== "ENOENT") console.warn("Could not remove cleared Trio attachment:", error.message); }
+  }
+  io.emit("trio:cleared");
+  res.json({ ok: true, deletedMessages: rows.length, deletedFiles });
 });
 
 io.use((socket, next) => {
