@@ -46,7 +46,7 @@ async function enforcePasswordAttemptLimit(ip) {
 }
 
 export const enterTrioRoom = onCall(
-  { region: REGION, secrets: [ROOM_PASSWORD], maxInstances: 5 },
+  { region: REGION, secrets: [ROOM_PASSWORD], enforceAppCheck: true, maxInstances: 5 },
   async request => {
     if (process.env.GCLOUD_PROJECT === "bsn-2a-notes") {
       throw new HttpsError("failed-precondition", "Do not deploy the Trio service to the BSN 2A production project.");
@@ -74,7 +74,7 @@ export const enterTrioRoom = onCall(
 );
 
 export const getTrioFileUrl = onCall(
-  { region: REGION, maxInstances: 5 },
+  { region: REGION, enforceAppCheck: true, maxInstances: 5 },
   async request => {
     requireTrioMember(request);
     const path = typeof request.data?.path === "string" ? request.data.path : "";
@@ -96,7 +96,8 @@ export const getTrioFileUrl = onCall(
     const [url] = await file.getSignedUrl({
       version: "v4",
       action: "read",
-      expires: Date.now() + 10 * 60 * 1000
+      expires: Date.now() + 10 * 60 * 1000,
+      responseDisposition: "attachment"
     });
     return { url };
   }
