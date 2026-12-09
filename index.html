@@ -2273,7 +2273,8 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 <body>
 
 <!-- 7-Eleven Trio entry and isolated chat UI (backend pending) -->
-<div id="trioLoginScreen" class="login-screen" style="display:none;z-index:10001;"><div class="login-box"><h2>🥤 7-Eleven Trio</h2><p>Enter the private room password to continue.</p><input id="trioLoginPassword" type="password" placeholder="Trio room password" autocomplete="current-password" onkeydown="if(event.key==='Enter') enterTrioRoom()"><button class="btn primary" style="width:100%;" onclick="enterTrioRoom()">Enter Trio Chat</button><button class="btn login-visitor" style="width:100%;" onclick="exitTrioRoom()">Back to main login</button><div id="trioLoginError" class="login-error"></div><div class="visitor-access-note">Separate from the BSN 2A group.</div></div></div>
+<div id="trioLoginScreen" class="login-screen" style="display:none;z-index:10001;"><div class="login-box"><h2>🥤 7-Eleven Trio</h2><p>Enter the private room password to continue.</p><input id="trioLoginName" type="text" placeholder="Your display name" autocomplete="name">
+    <input id="trioLoginPassword" type="password" placeholder="Trio room password" autocomplete="current-password" onkeydown="if(event.key==='Enter') enterTrioRoom()"><button class="btn primary" style="width:100%;" onclick="enterTrioRoom()">Enter Trio Chat</button><button class="btn login-visitor" style="width:100%;" onclick="exitTrioRoom()">Back to main login</button><div id="trioLoginError" class="login-error"></div><div class="visitor-access-note">Separate from the BSN 2A group.</div></div></div>
 <div id="trioRoom" class="trio-room" style="display:none;"><div class="trio-card"><div class="trio-head"><div><strong>🥤 7-Eleven Trio</strong><div class="trio-subtitle">Private group conversation</div></div><button class="btn" onclick="exitTrioRoom()">Exit</button></div><div id="trioChatMessages" class="trio-messages" aria-live="polite"><div class="trio-notice">Secure chat service has not been connected yet.</div></div><div class="trio-compose"><textarea id="trioMessageInput" placeholder="Write a message…" maxlength="4000"></textarea><button class="btn primary" onclick="sendTrioMessage()">Send</button><div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><input id="trioFileInput" type="file" aria-label="Attach a file"><button class="btn" onclick="uploadTrioFile()">Attach file</button></div></div><div class="trio-notice">Planned retention: 30 days. Automatic permanent deletion must be configured on the secure backend before chat is enabled.</div></div></div>
 
 
@@ -3435,6 +3436,19 @@ from
 
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from
 "https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js";
+
+import {
+  getAuth,
+  signInWithCustomToken,
+  signOut,
+  setPersistence,
+  browserSessionPersistence
+} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+
+import {
+  getFunctions,
+  httpsCallable
+} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js";
 
 import {
   initializeAppCheck,
@@ -7767,14 +7781,211 @@ window.addEventListener("pagehide",()=>{ stopPresence(); });
 migrateLegacyLayoutsOnce();
 
 
-/* 7-Eleven Trio staging: no shared password is embedded in public JS.
-   Backend authentication, isolated database/storage rules and scheduled
-   cleanup are required before this chat can accept credentials or data. */
-(function initTrioEntry(){const login=document.getElementById("loginScreen");if(!login||document.getElementById("trioEntryButton"))return;const button=document.createElement("button");button.id="trioEntryButton";button.className="btn login-visitor";button.style.width="100%";button.textContent="🥤 7-Eleven Trio Chat";button.addEventListener("click",()=>{document.getElementById("trioLoginScreen").style.display="flex";document.getElementById("trioLoginPassword").focus();});const note=login.querySelector(".visitor-access-note");if(note)note.insertAdjacentElement("afterend",button);})();
-window.enterTrioRoom=function(){const error=document.getElementById("trioLoginError");error.textContent="Secure Trio access is not configured yet. No password has been accepted and no chat data is exposed.";error.style.display="block";};
-window.exitTrioRoom=function(){document.getElementById("trioRoom").style.display="none";document.getElementById("trioLoginScreen").style.display="none";document.getElementById("trioLoginPassword").value="";document.getElementById("loginScreen").style.display="flex";};
-window.sendTrioMessage=function(){alert("Secure Trio chat is not connected yet. Your message has not been sent.");};
-window.uploadTrioFile=function(){alert("Secure Trio uploads are not enabled yet. No file has been uploaded.");};
+/* =========================================================
+   7-ELEVEN TRIO CHAT
+   Dedicated Firebase project. The shared room password is held
+   only in Cloud Functions Secret Manager, never in this page.
+========================================================= */
+const TRIO_FIREBASE_CONFIG = {
+  apiKey: "REPLACE_WITH_TRIO_FIREBASE_API_KEY",
+  authDomain: "REPLACE_WITH_TRIO_PROJECT.firebaseapp.com",
+  databaseURL: "https://REPLACE_WITH_TRIO_DATABASE_URL",
+  projectId: "REPLACE_WITH_TRIO_PROJECT_ID",
+  storageBucket: "REPLACE_WITH_TRIO_STORAGE_BUCKET",
+  messagingSenderId: "REPLACE_WITH_TRIO_MESSAGING_SENDER_ID",
+  appId: "REPLACE_WITH_TRIO_APP_ID"
+};
+const TRIO_CONFIGURED = Object.values(TRIO_FIREBASE_CONFIG).every(value =>
+  typeof value === "string" && value.length > 0 && !value.startsWith("REPLACE_WITH")
+);
+const TRIO_REGION = "asia-southeast1";
+let trioApp = null, trioAuth = null, trioDb = null, trioStorage = null, trioFunctions = null;
+let trioMessagesUnsubscribe = null;
+let trioUserName = "";
+
+if (TRIO_CONFIGURED) {
+  trioApp = initializeApp(TRIO_FIREBASE_CONFIG, "BSN2ATrio");
+  trioAuth = getAuth(trioApp);
+  trioDb = getDatabase(trioApp);
+  trioStorage = getStorage(trioApp);
+  trioFunctions = getFunctions(trioApp, TRIO_REGION);
+  setPersistence(trioAuth, browserSessionPersistence).catch(error =>
+    console.warn("Trio session persistence unavailable:", error)
+  );
+}
+
+(function initTrioEntry(){
+  const login = document.getElementById("loginScreen");
+  if(!login || document.getElementById("trioEntryButton")) return;
+  const button = document.createElement("button");
+  button.id = "trioEntryButton";
+  button.className = "btn login-visitor";
+  button.style.width = "100%";
+  button.textContent = "🥤 7-Eleven Trio Chat";
+  button.addEventListener("click",()=>{
+    document.getElementById("trioLoginScreen").style.display = "flex";
+    document.getElementById("trioLoginPassword").focus();
+  });
+  const note = login.querySelector(".visitor-access-note");
+  if(note) note.insertAdjacentElement("afterend",button);
+})();
+
+function trioError(message){
+  const node = document.getElementById("trioLoginError");
+  if(node){ node.textContent = message; node.style.display = "block"; }
+}
+function getTrioDeviceId(){
+  let id = localStorage.getItem("bsn2aTrioDeviceId");
+  if(!id){
+    id = (crypto.randomUUID ? crypto.randomUUID() : "device-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+    localStorage.setItem("bsn2aTrioDeviceId",id);
+  }
+  return id;
+}
+window.enterTrioRoom = async function(){
+  const name = document.getElementById("trioLoginName").value.trim();
+  const password = document.getElementById("trioLoginPassword").value;
+  const button = document.querySelector("#trioLoginScreen button.primary");
+  if(!name){ trioError("Please enter your display name."); return; }
+  if(!password){ trioError("Please enter the Trio room password."); return; }
+  if(!TRIO_CONFIGURED){
+    trioError("The separate Trio Firebase project is not configured yet. The main BSN 2A system is unchanged. Follow TRIO_CHAT_SETUP.md to connect the isolated service.");
+    return;
+  }
+  if(button) button.disabled = true;
+  try{
+    const enterRoom = httpsCallable(trioFunctions,"enterTrioRoom");
+    const response = await enterRoom({password,displayName:name,deviceId:getTrioDeviceId()});
+    await signInWithCustomToken(trioAuth,response.data.customToken);
+    trioUserName = name.slice(0,40);
+    localStorage.setItem("bsn2aTrioDisplayName",trioUserName);
+    document.getElementById("trioLoginPassword").value = "";
+    document.getElementById("trioLoginScreen").style.display = "none";
+    document.getElementById("loginScreen").style.display = "none";
+    document.getElementById("trioRoom").style.display = "block";
+    startTrioMessages();
+  }catch(error){
+    console.error("Trio sign-in failed:",error);
+    const message = error?.code === "functions/resource-exhausted"
+      ? "Too many attempts. Please try again later."
+      : error?.code === "functions/unauthenticated" || error?.code === "functions/permission-denied"
+        ? "The room password was not accepted."
+        : "Could not connect to the Trio room. Check the Trio service setup and your internet connection.";
+    trioError(message);
+  }finally{
+    if(button) button.disabled = false;
+  }
+};
+function startTrioMessages(){
+  if(trioMessagesUnsubscribe) trioMessagesUnsubscribe();
+  const list = document.getElementById("trioChatMessages");
+  list.replaceChildren();
+  trioMessagesUnsubscribe = onValue(ref(trioDb,"trioChat/messages"),snapshot=>{
+    const values = snapshot.val() || {};
+    const rows = Object.entries(values).sort((a,b)=>Number(a[1]?.createdAt||0)-Number(b[1]?.createdAt||0));
+    list.replaceChildren();
+    if(!rows.length){
+      const empty = document.createElement("div");
+      empty.className = "trio-notice";
+      empty.textContent = "No messages yet. Start the conversation!";
+      list.appendChild(empty);
+      return;
+    }
+    rows.forEach(([id,message])=>{
+      const bubble = document.createElement("div");
+      bubble.className = "trio-message" + (message.uid === trioAuth.currentUser?.uid ? " mine" : "");
+      const meta = document.createElement("div");
+      meta.className = "trio-meta";
+      meta.textContent = (message.sender || "Trio member") + " • " + new Date(Number(message.createdAt||Date.now())).toLocaleString();
+      bubble.appendChild(meta);
+      if(typeof message.text === "string" && message.text){
+        const body = document.createElement("div");
+        body.textContent = message.text;
+        bubble.appendChild(body);
+      }
+      if(message.filePath){
+        const file = document.createElement("button");
+        file.className = "btn trio-file";
+        file.type = "button";
+        file.textContent = "📎 " + String(message.fileName || "Download attachment");
+        file.addEventListener("click",()=>downloadTrioFile(message.filePath));
+        bubble.appendChild(file);
+      }
+      list.appendChild(bubble);
+    });
+    list.scrollTop = list.scrollHeight;
+  },error=>{
+    console.error("Trio chat listener failed:",error);
+    list.textContent = "Unable to load Trio messages. Check the separate project's database rules.";
+  });
+}
+window.sendTrioMessage = async function(){
+  if(!trioAuth?.currentUser) return trioError("Please enter the Trio room again.");
+  const input = document.getElementById("trioMessageInput");
+  const text = input.value.trim();
+  if(!text) return;
+  if(text.length > 4000) return alert("Messages must be 4,000 characters or fewer.");
+  input.disabled = true;
+  try{
+    await push(ref(trioDb,"trioChat/messages"),{
+      uid:trioAuth.currentUser.uid,
+      sender:trioUserName || localStorage.getItem("bsn2aTrioDisplayName") || "Trio member",
+      createdAt:Date.now(),
+      text
+    });
+    input.value = "";
+  }catch(error){
+    console.error("Trio message send failed:",error);
+    alert("Message was not sent. Check the Trio database rules and connection.");
+  }finally{ input.disabled = false; }
+};
+window.uploadTrioFile = async function(){
+  if(!trioAuth?.currentUser) return trioError("Please enter the Trio room again.");
+  const input = document.getElementById("trioFileInput");
+  const file = input.files?.[0];
+  if(!file) return alert("Choose a file first.");
+  if(file.size > 15 * 1024 * 1024) return alert("Files must be 15 MB or smaller.");
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(0,100) || "attachment";
+  const path = "trio-files/" + trioAuth.currentUser.uid + "/" + Date.now() + "-" + safeName;
+  const button = document.querySelector("#trioRoom .trio-compose button.btn:not(.primary)");
+  if(button) button.disabled = true;
+  try{
+    await uploadBytes(storageRef(trioStorage,path),file,{contentType:file.type || "application/octet-stream"});
+    await push(ref(trioDb,"trioChat/messages"),{
+      uid:trioAuth.currentUser.uid,
+      sender:trioUserName || "Trio member",
+      createdAt:Date.now(),
+      filePath:path,
+      fileName:safeName,
+      fileSize:file.size,
+      fileType:file.type || "application/octet-stream"
+    });
+    input.value = "";
+  }catch(error){
+    console.error("Trio file upload failed:",error);
+    alert("File upload failed. Check the Trio Storage and Database rules.");
+  }finally{ if(button) button.disabled = false; }
+};
+async function downloadTrioFile(path){
+  if(!trioAuth?.currentUser || !String(path).startsWith("trio-files/")) return;
+  try{
+    const getUrl = httpsCallable(trioFunctions,"getTrioFileUrl");
+    const response = await getUrl({path});
+    window.open(response.data.url,"_blank","noopener,noreferrer");
+  }catch(error){
+    console.error("Trio download failed:",error);
+    alert("This attachment may have expired or is no longer available.");
+  }
+}
+window.exitTrioRoom = async function(){
+  if(trioMessagesUnsubscribe){ trioMessagesUnsubscribe(); trioMessagesUnsubscribe = null; }
+  try{ if(trioAuth?.currentUser) await signOut(trioAuth); }catch(error){ console.warn("Trio sign-out failed:",error); }
+  document.getElementById("trioRoom").style.display = "none";
+  document.getElementById("trioLoginScreen").style.display = "none";
+  document.getElementById("trioLoginPassword").value = "";
+  document.getElementById("loginScreen").style.display = "flex";
+};
+
 </script>
 
 </body>
