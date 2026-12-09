@@ -12,8 +12,18 @@ The chat uses Node's built-in `node:sqlite` module, so it does not need a native
 
 ## First-time setup on the A16
 
-1. Update the local repository to branch `feature/self-hosted-trio-chat`.
-2. Stop the old `http-server` process with Ctrl+C. The new Node server will take over port 8080 and serve the same website plus the Trio API.
+1. In the current Termux session, switch the local clone from `main` to the feature branch:
+
+```bash
+cd ~/BSN-2A-NOTES
+git fetch origin
+git switch --track -c feature/self-hosted-trio-chat origin/feature/self-hosted-trio-chat
+```
+
+If Git says that local branch already exists, use `git switch feature/self-hosted-trio-chat` instead.
+
+2. Stop the old static `http-server` process with Ctrl+C. The new Node server must be the only process using port 8080; it serves the same website plus the Trio API and Socket.IO.
+
 3. In Termux:
 
 ```bash
