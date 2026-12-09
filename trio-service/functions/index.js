@@ -87,6 +87,9 @@ export const getTrioFileUrl = onCall(
     if (!exists) throw new HttpsError("not-found", "This attachment no longer exists.");
 
     const [metadata] = await file.getMetadata();
+    if (Number(metadata.size || 0) > MAX_FILE_BYTES) {
+      throw new HttpsError("failed-precondition", "This attachment exceeds the Trio file limit.");
+    }
     const createdAt = Date.parse(metadata.timeCreated || "");
     if (!Number.isFinite(createdAt) || createdAt <= Date.now() - MESSAGE_RETENTION_MS) {
       await file.delete({ ignoreNotFound: true });
