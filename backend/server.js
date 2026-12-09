@@ -339,6 +339,7 @@ app.delete("/api/trio/messages/:id", requireTrio, (req, res) => {
 
 // Clear the entire conversation and all uploaded files for every member.
 app.delete("/api/trio/messages", requireTrio, (_req, res) => {
+  const deletedMessages = Number(db.prepare("SELECT COUNT(*) AS count FROM trio_messages").get().count || 0);
   const rows = db.prepare("SELECT file_id FROM trio_messages WHERE file_id IS NOT NULL").all();
   db.prepare("DELETE FROM trio_messages").run();
   let deletedFiles = 0;
@@ -348,7 +349,7 @@ app.delete("/api/trio/messages", requireTrio, (_req, res) => {
     catch (error) { if (error.code !== "ENOENT") console.warn("Could not remove cleared Trio attachment:", error.message); }
   }
   io.emit("trio:cleared");
-  res.json({ ok: true, deletedMessages: rows.length, deletedFiles });
+  res.json({ ok: true, deletedMessages, deletedFiles });
 });
 
 io.use((socket, next) => {
