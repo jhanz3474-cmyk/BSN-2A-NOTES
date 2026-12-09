@@ -7,7 +7,6 @@ import { DatabaseSync } from "node:sqlite";
 import express from "express";
 import multer from "multer";
 import { Server as SocketIOServer } from "socket.io";
-import { AccessToken } from "livekit-server-sdk";
 
 const BACKEND_DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(BACKEND_DIR, "..");
@@ -35,10 +34,6 @@ const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
 const TRIO_PASSWORD = process.env.TRIO_PASSWORD || "";
 const SESSION_SECRET = process.env.TRIO_SESSION_SECRET || "";
-const LIVEKIT_URL = (process.env.LIVEKIT_URL || "").trim();
-const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || "";
-const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || "";
-const LIVEKIT_ROOM_NAME = "bsn2a-trio";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
@@ -272,36 +267,6 @@ app.get("/api/trio/messages", requireTrio, (_req, res) => {
   res.json({ messages: recentMessages() });
 });
 
-// Issue a short-lived, room-scoped LiveKit token. The API secret never leaves this server.
-app.post("/api/trio/call/token", requireTrio, async (req, res) => {
-  res.set("Cache-Control", "no-store");
-  if (!LIVEKIT_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET ||
-      LIVEKIT_API_KEY.startsWith("replace-") || LIVEKIT_API_SECRET.startsWith("replace-")) {
-    return res.status(503).json({ error: "Video calling is not configured yet. Add your LiveKit credentials to backend/.env." });
-  }
-  if (!/^wss:\/\//i.test(LIVEKIT_URL)) {
-    return res.status(503).json({ error: "LIVEKIT_URL must be the secure WebSocket URL beginning with wss://." });
-  }
-  try {
-    const accessToken = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-      identity: "trio-" + req.trioSession.id,
-      name: req.trioSession.displayName,
-      ttl: "8h"
-    });
-    accessToken.addGrant({
-      roomJoin: true,
-      room: LIVEKIT_ROOM_NAME,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: true
-    });
-    return res.json({ serverUrl: LIVEKIT_URL, token: await accessToken.toJwt(), room: LIVEKIT_ROOM_NAME });
-  } catch (error) {
-    console.error("Could not create LiveKit access token:", error.message);
-    return res.status(503).json({ error: "The video-call service could not issue an access token." });
-  }
-});
-
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, callback) => callback(null, UPLOAD_DIR),
@@ -397,14 +362,6 @@ io.use((socket, next) => {
 
 io.on("connection", socket => {
   socket.emit("trio:history", recentMessages());
-  socket.on("trio:call-invite", (payload, acknowledge) => {
-    const mode = payload?.mode === "audio" ? "audio" : "video";
-    socket.broadcast.emit("trio:incoming-call", {
-      from: socket.data.trioSession.displayName,
-      mode
-    });
-    acknowledge?.({ ok: true });
-  });
   socket.on("trio:send", (payload, acknowledge) => {
     const text = String(payload?.text || "").trim();
     if (!text) return acknowledge?.({ ok: false, error: "Write a message first." });
