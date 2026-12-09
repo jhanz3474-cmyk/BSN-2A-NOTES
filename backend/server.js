@@ -286,7 +286,7 @@ app.post("/api/trio/call/token", requireTrio, async (req, res) => {
     const accessToken = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
       identity: "trio-" + req.trioSession.id,
       name: req.trioSession.displayName,
-      ttl: "15m"
+      ttl: "8h"
     });
     accessToken.addGrant({
       roomJoin: true,
