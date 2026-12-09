@@ -7795,9 +7795,10 @@ const TRIO_FIREBASE_CONFIG = {
   messagingSenderId: "REPLACE_WITH_TRIO_MESSAGING_SENDER_ID",
   appId: "REPLACE_WITH_TRIO_APP_ID"
 };
+const TRIO_APP_CHECK_SITE_KEY = "REPLACE_WITH_TRIO_RECAPTCHA_ENTERPRISE_SITE_KEY";
 const TRIO_CONFIGURED = Object.values(TRIO_FIREBASE_CONFIG).every(value =>
   typeof value === "string" && value.length > 0 && !value.startsWith("REPLACE_WITH")
-);
+) && !TRIO_APP_CHECK_SITE_KEY.startsWith("REPLACE_WITH");
 const TRIO_REGION = "asia-southeast1";
 let trioApp = null, trioAuth = null, trioDb = null, trioStorage = null, trioFunctions = null;
 let trioMessagesUnsubscribe = null;
@@ -7805,6 +7806,10 @@ let trioUserName = "";
 
 if (TRIO_CONFIGURED) {
   trioApp = initializeApp(TRIO_FIREBASE_CONFIG, "BSN2ATrio");
+  initializeAppCheck(trioApp,{
+    provider:new ReCaptchaEnterpriseProvider(TRIO_APP_CHECK_SITE_KEY),
+    isTokenAutoRefreshEnabled:true
+  });
   trioAuth = getAuth(trioApp);
   trioDb = getDatabase(trioApp);
   trioStorage = getStorage(trioApp);
