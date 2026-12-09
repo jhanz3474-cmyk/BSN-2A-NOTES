@@ -103,7 +103,7 @@ export const getTrioFileUrl = onCall(
 );
 
 export const cleanupExpiredTrioContent = onSchedule(
-  { schedule: "every 24 hours", timeZone: "Asia/Manila", region: REGION, maxInstances: 1 },
+  { schedule: "every 1 hours", timeZone: "Asia/Manila", region: REGION, maxInstances: 1 },
   async () => {
     if (process.env.GCLOUD_PROJECT === "bsn-2a-notes") {
       throw new Error("Refusing to run Trio cleanup in the BSN 2A production project.");
