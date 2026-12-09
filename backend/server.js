@@ -314,6 +314,18 @@ setInterval(() => {
   }
 }, 60 * 60 * 1000).unref();
 
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error instanceof multer.MulterError) {
+    const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    return res.status(status).json({
+      error: status === 413 ? "Files must be 15 MB or smaller." : "The file upload could not be processed."
+    });
+  }
+  console.error("Backend request failed:", error);
+  res.status(500).json({ error: "The server could not complete that request." });
+});
+
 app.use((req, res, next) => {
   const pathname = decodeURIComponent(req.path);
   if (pathname.startsWith("/backend") || pathname.startsWith("/.git") || pathname.startsWith("/private-files") || pathname.startsWith("/data")) {
