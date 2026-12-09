@@ -2266,10 +2266,10 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 
 /* A16-hosted 7-Eleven Trio chat */
 .trio-room{position:fixed;inset:0;z-index:10000;overflow:auto;padding:14px;background:var(--bg,#f5f6f8);color:var(--text,#202124)}
-.trio-card{width:min(880px,100%);min-height:70vh;margin:0 auto;background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.trio-card{width:min(880px,100%);height:calc(100dvh - 28px);min-height:0;margin:0 auto;background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
 .trio-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--border)}
 .trio-subtitle{color:var(--muted);font-size:12px;margin-top:3px}.trio-connection-status{font-size:11px;color:var(--muted);margin-top:4px}.trio-connection-status.offline{color:#c43c3c}
-.trio-messages{height:min(62vh,620px);min-height:280px;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.trio-messages{flex:1 1 auto;min-height:0;height:auto;overflow-y:auto;overscroll-behavior:contain;padding:14px;display:flex;flex-direction:column;gap:10px}
 .trio-message{max-width:82%;padding:10px 12px;border:1px solid var(--border);border-radius:14px;background:var(--surface2);overflow-wrap:anywhere;white-space:pre-wrap}
 .trio-message.mine{align-self:flex-end;background:var(--primarySoft)}
 .trio-meta{font-size:10px;color:var(--muted);margin-bottom:5px}
@@ -2280,13 +2280,13 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 .trio-message-delete:disabled{opacity:.5;cursor:wait}
 .trio-head-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 @media(max-width:600px){.trio-head{align-items:flex-start}.trio-head-actions{flex-direction:column;align-items:stretch}}
-.trio-compose{padding:12px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr auto;gap:8px}
+.trio-compose{flex:0 0 auto;position:sticky;bottom:0;z-index:2;margin-top:auto;padding:12px;border-top:1px solid var(--border);background:var(--card);display:grid;grid-template-columns:1fr auto;gap:8px}
 .trio-compose textarea{min-height:46px;max-height:140px;resize:vertical}
 .trio-file-row{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .trio-notice{padding:10px 14px;color:var(--muted);font-size:11px;text-align:center}
 .trio-error{display:none;margin-top:9px;color:#c43c3c;font-size:12px}
 .trio-launch-button{position:fixed;left:16px;bottom:18px;z-index:9998;box-shadow:0 5px 18px rgba(0,0,0,.18)}
-@media(max-width:600px){.trio-room{padding:6px}.trio-card{min-height:85vh}.trio-message{max-width:94%}.trio-compose{grid-template-columns:1fr auto}.trio-head-actions{flex-direction:column;align-items:stretch}}
+@media(max-width:600px){.trio-room{padding:6px}.trio-card{height:calc(100dvh - 12px);min-height:0}.trio-message{max-width:94%}.trio-compose{grid-template-columns:1fr auto}.trio-head-actions{flex-direction:column;align-items:stretch}}
 </style>
 </head>
 
@@ -2336,6 +2336,8 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
         <button class="btn" onclick="exitTrioRoom()">Exit chat</button>
       </div>
     </div>
+    <div id="trioChatMessages" class="trio-messages" aria-live="polite"><div class="trio-notice">Sign in to load the conversation.</div></div>
+    <div class="trio-notice">Messages and uploaded files are permanently deleted after 30 days. Keep your own copies of anything important.</div>
     <div class="trio-compose">
       <textarea id="trioMessageInput" placeholder="Write a message…" maxlength="4000" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendTrioMessage();}"></textarea>
       <button id="trioSendButton" class="btn primary" onclick="sendTrioMessage()">Send</button>
@@ -2345,7 +2347,6 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
         <span class="trio-subtitle">Maximum file size: 15 MB</span>
       </div>
     </div>
-    <div class="trio-notice">Messages and uploaded files are permanently deleted after 30 days. Keep your own copies of anything important.</div>
   </div>
 </div>
 
@@ -7986,7 +7987,7 @@ window.enterTrioRoom=async function(){
     }
     if(typeof window.io!=="function")throw new Error("Chat connection library did not load. Refresh the page.");
     if(trioSocket)trioSocket.disconnect();
-    trioSocket=window.io({transports:["websocket","polling"]});
+    trioSocket=window.io({transports:["websocket","polling"],autoConnect:false});
     const connectionStatus=document.getElementById("trioConnectionStatus");
     const updateConnectionStatus=()=>{
       if(!connectionStatus)return;
@@ -8009,6 +8010,8 @@ window.enterTrioRoom=async function(){
       const status=document.getElementById("trioConnectionStatus");
       if(status){status.textContent="● Server connection failed";status.classList.add("offline");}
     });
+    // Register handlers before connecting so the server's initial history event cannot be missed.
+    trioSocket.connect();
   }catch(err){trioShowError(err.message||"Could not enter the Trio chat.");}
   finally{if(button)button.disabled=false;}
 };
@@ -8019,7 +8022,7 @@ window.sendTrioMessage=function(){
   const button=document.getElementById("trioSendButton");button.disabled=true;
   trioSocket.emit("trio:send",{text},result=>{
     button.disabled=false;
-    if(result?.ok)input.value="";else alert(result?.error||"Message was not sent.");
+    if(result?.ok){if(result.message)renderTrioMessage(result.message);input.value="";}else alert(result?.error||"Message was not sent.");
   });
 };
 window.uploadTrioFile=async function(){
