@@ -373,7 +373,7 @@ io.on("connection", socket => {
     const row = db.prepare("SELECT * FROM trio_messages WHERE id = ?").get(id);
     const message = publicMessage(row);
     io.emit("trio:message", message);
-    acknowledge?.({ ok: true });
+    acknowledge?.({ ok: true, message });
   });
 });
 
