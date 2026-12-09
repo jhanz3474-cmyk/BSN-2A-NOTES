@@ -19,7 +19,11 @@ The chat uses Node's built-in `node:sqlite` module, so it does not need a native
 ```bash
 cd ~/BSN-2A-NOTES/backend
 npm install
-node -e 'const fs=require("fs"),crypto=require("crypto");if(!fs.existsSync(".env"))fs.writeFileSync(".env","TRIO_PASSWORD=choose-a-private-password\nTRIO_SESSION_SECRET="+crypto.randomBytes(48).toString("hex")+"\nPORT=8080\nHOST=0.0.0.0\n",{mode:0o600});'
+read -rsp "Enter a private Trio room password: " TRIO_PASS; printf '\n'
+TRIO_SECRET=$(node -p 'require("node:crypto").randomBytes(48).toString("hex")')
+printf 'TRIO_PASSWORD=%s\nTRIO_SESSION_SECRET=%s\nPORT=8080\nHOST=0.0.0.0\n' "$TRIO_PASS" "$TRIO_SECRET" > .env
+chmod 600 .env
+unset TRIO_PASS TRIO_SECRET
 npm run check
 npm start
 ```
