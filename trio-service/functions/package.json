@@ -3,12 +3,15 @@
   "description": "Private 7-Eleven Trio chat service",
   "private": true,
   "main": "index.js",
-  "engines": { "node": "22" },
+  "engines": {
+    "node": "22"
+  },
   "scripts": {
     "lint": "node --check index.js"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
     "firebase-functions": "^6.0.0"
-  }
+  },
+  "type": "module"
 }
