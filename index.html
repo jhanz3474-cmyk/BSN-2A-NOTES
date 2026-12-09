@@ -2364,6 +2364,7 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
       <div class="trio-call-controls">
         <button id="trioMicButton" class="btn" onclick="toggleTrioMic()">Mute microphone</button>
         <button id="trioCameraButton" class="btn" onclick="toggleTrioCamera()">Turn camera on</button>
+        <button id="trioPlaybackButton" class="btn" style="display:none" onclick="resumeTrioPlayback()">Enable speaker</button>
         <button class="btn" onclick="leaveTrioCall()">Leave call</button>
       </div>
       <div id="trioCallAudio" class="trio-call-audio" aria-hidden="true"></div>
@@ -7954,9 +7955,18 @@ function resetTrioCallUi(){
   const panel=document.getElementById("trioCallPanel");if(panel)panel.style.display="none";
   const grid=document.getElementById("trioVideoGrid");if(grid)grid.replaceChildren();
   const audio=document.getElementById("trioCallAudio");if(audio)audio.replaceChildren();
+  const playback=document.getElementById("trioPlaybackButton");if(playback)playback.style.display="none";
   const incoming=document.getElementById("trioIncomingCall");if(incoming)incoming.style.display="none";
   syncTrioCallButtons();
 }
+window.resumeTrioPlayback=async function(){
+  if(!trioLiveKitRoom)return;
+  try{
+    await trioLiveKitRoom.startAudio();
+    await trioLiveKitRoom.startVideo();
+    const button=document.getElementById("trioPlaybackButton");if(button)button.style.display="none";
+  }catch(error){alert("Could not enable call audio/video playback: "+error.message);}
+};
 async function joinTrioCall(mode="video",sendInvite=false){
   if(trioLiveKitRoom||trioCallJoining)return;
   const sdk=window.LivekitClient;
@@ -7977,6 +7987,13 @@ async function joinTrioCall(mode="video",sendInvite=false){
     room.on(sdk.RoomEvent.ParticipantConnected,participant=>getTrioCallTile(participant.identity,participant.name||"Trio member"));
     room.on(sdk.RoomEvent.ParticipantDisconnected,participant=>document.querySelector('#trioVideoGrid [data-call-identity="'+CSS.escape(participant.identity)+'"]')?.remove());
     room.on(sdk.RoomEvent.Disconnected,()=>{if(trioLiveKitRoom===room){resetTrioCallUi();setTrioCallStatus("Call disconnected.");}});
+    room.on(sdk.RoomEvent.AudioPlaybackStatusChanged,()=>{
+      const button=document.getElementById("trioPlaybackButton");
+      if(button)button.style.display=room.canPlaybackAudio?"none":"inline-flex";
+    });
+    room.on(sdk.RoomEvent.LocalTrackPublished,(publication,participant)=>{
+      if(publication.track?.kind==="video")attachTrioMediaTrack(publication.track,participant,true);
+    });
     setTrioCallStatus("Connecting to the call…");
     await room.connect(result.serverUrl,result.token);
     await room.localParticipant.setMicrophoneEnabled(true);
