@@ -1,40 +1,8 @@
-# AI Notes backend
+# AI Note Builder
 
-The AI Note Builder uses a Cloudflare Worker. Firebase is not used for AI generation.
+The local PC version does not use Firebase or a cloud AI service. Notes and files are kept on the PC running `server.mjs`.
 
-## Architecture
+The AI Note Builder is visible but unavailable until an on-device model is connected. No source text is sent to a cloud service by the local version.
 
-`GitHub Pages → Cloudflare Worker → OpenAI Responses API`
+See `LOCAL_SETUP.md` to run the rest of the app.
 
-The Worker keeps `OPENAI_API_KEY` and `AI_NOTES_PROXY_TOKEN` as Cloudflare Worker secrets. Cloudflare exposes encrypted secrets to the Worker through `env`; do not commit secret values. citeturn216336search0turn216336search8
-
-## One-time deployment
-
-Open the `cloudflare-ai` folder in a terminal:
-
-```bash
-npx wrangler login
-npx wrangler deploy
-npx wrangler secret put OPENAI_API_KEY
-npx wrangler secret put AI_NOTES_PROXY_TOKEN
-```
-
-After deployment, Cloudflare will show the Worker URL. It will normally look like:
-
-```text
-https://bsn-2a-ai-notes.<your-account-subdomain>.workers.dev
-```
-
-Copy that exact URL into **Admin → AI Note Builder → Secure AI Proxy** and enter the proxy token.
-
-Then press **Test Connection**.
-
-## Security
-
-The Worker only accepts the GitHub Pages origin `https://jhanz3474-cmyk.github.io` and requires the `x-ai-proxy-token` header.
-
-The OpenAI API key never reaches the browser.
-
-The Worker calls the OpenAI Responses API. OpenAI's current guidance uses Responses for new integrations. citeturn838462search0
-
-Do not paste real patient identifiers into shared nursing notes.
