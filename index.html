@@ -2815,7 +2815,7 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
       <div class="form-buttons">
         <button class="btn primary" onclick="openMemoEditor()">➕ Add Study Material</button><button class="btn" type="button" onclick="openAINoteBuilder('memorize')">✨ AI Clean Note</button>
       </div>
-      <p class="muted" style="margin-top:8px;">Use rich school notes with checkboxes, lists, colors, highlights, images, links, and shared drag-and-drop ordering. Admin edits are shared with the group.</p>
+      <p class="muted" style="margin-top:8px;">Use rich school notes with checkboxes, lists, colors, highlights, images, links, and shared drag-and-drop ordering. Admin edits are saved on this PC.</p>
     </div>
 
     <div class="memo-link-hint">🔗 Add school materials using links. Google Drive, Google Slides, Google Docs, Canva, OneDrive, Dropbox, PDFs, and other web links are supported.</div>
@@ -3212,7 +3212,7 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
     <div class="ai2-head">
       <div>
         <h3 id="ai2Title" class="ai2-title">✨ AI Note Builder</h3>
-        <p class="ai2-sub" id="ai2Subtitle">Cloud-hosted Gemini AI. Paste messy source text and turn it into a clean study note.</p>
+        <p class="ai2-sub" id="ai2Subtitle">On-device AI (not configured yet). Paste messy source text and turn it into a clean study note.</p>
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
         <span class="ai2-badge">ADMIN ONLY</span>
@@ -3248,8 +3248,7 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
     <div class="ai2-settings" style="margin-top:10px;">
       <div class="ai2-label">AI mode</div>
       <div style="font-size:11px;color:var(--muted);line-height:1.5;">
-        ☁️ <strong>Cloud-hosted Gemini</strong> — the note is processed in Google's cloud, not on your device.
-        No Worker URL, proxy token, or local AI model setup is required.
+        ⚠️ <strong>On-device AI is not configured yet.</strong> Note editing, schedules, and file uploads are available locally. An on-device AI model can be added later.
       </div>
     </div>
   </div>
@@ -3401,107 +3400,118 @@ body.visitor-mode .brand p::after{content:" • School Notes Visitor";}
 <script type="module">
 
 /* =========================================================
-   FIREBASE
+   LOCAL PC SERVER
+   The server stores shared app data and uploaded files on this PC.
 ========================================================= */
 
-import {
-  initializeApp
+const LOCAL_API_BASE = "/api";
+const LOCAL_ONLY = true;
+let localServerReachable = false;
+const db = { local: true };
+
+function normalizeLocalPath(path){
+  return String(path || "").split("/").filter(Boolean).join("/");
 }
-from
-"https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
 
-
-import {
-  getDatabase,
-  ref,
-  push,
-  set,
-  update,
-  remove,
-  onValue,
-  onDisconnect,
-  serverTimestamp
+function ref(_database, path=""){
+  return { path:normalizeLocalPath(path) };
 }
-from
-"https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 
-import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from
-"https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js";
-
-import {
-  initializeAppCheck,
-  ReCaptchaEnterpriseProvider
+function push(target){
+  const key = Date.now().toString(36) + "-" + crypto.randomUUID().slice(0,8);
+  return { path:[target.path,key].filter(Boolean).join("/"), key };
 }
-from
-"https://www.gstatic.com/firebasejs/12.19.0/firebase-app-check.js";
 
-import {
-  getAI,
-  getGenerativeModel,
-  GoogleAIBackend,
-  InferenceMode
+async function localRequest(path, options={}){
+  try{
+    const response = await fetch(LOCAL_API_BASE + path, {
+      cache:"no-store",
+      ...options
+    });
+    if(!response.ok){
+      let detail = "";
+      try{ detail = (await response.json()).error || ""; }catch{}
+      throw new Error(detail || "The local PC server returned " + response.status + ".");
+    }
+    localServerReachable = true;
+    updateOfflineStatus();
+    return response;
+  }catch(error){
+    localServerReachable = false;
+    updateOfflineStatus();
+    throw error;
+  }
 }
-from
-"https://www.gstatic.com/firebasejs/12.19.0/firebase-ai.js";
 
+async function set(target, value){
+  await offlineSet(target.path, value);
+}
 
-const firebaseConfig = {
+async function update(target, value){
+  await offlineUpdate(target.path, value);
+}
 
-  apiKey:
-    "AIzaSyA3IzXz0upKaOBSszJiMRBaKYGB4ajt24A",
+async function remove(target){
+  await offlineRemove(target.path);
+}
 
-  authDomain:
-    "bsn-2a-notes.firebaseapp.com",
+function onValue(target, callback, errorOrOptions, maybeOptions){
+  const errorCallback = typeof errorOrOptions === "function" ? errorOrOptions : null;
+  const options = (typeof errorOrOptions === "object" && errorOrOptions) || maybeOptions || {};
+  let active = true;
+  let busy = false;
+  let errorReported = false;
+  let lastValue = "";
+  let timer = null;
 
-  databaseURL:
-    "https://bsn-2a-notes-default-rtdb.asia-southeast1.firebasedatabase.app",
+  const stop = ()=>{
+    active = false;
+    if(timer) clearInterval(timer);
+  };
 
-  projectId:
-    "bsn-2a-notes",
+  const poll = async()=>{
+    if(!active || busy) return;
+    busy = true;
+    try{
+      const query = new URLSearchParams({path:target.path});
+      const response = await localRequest("/data?" + query.toString());
+      const value = await response.json();
+      errorReported = false;
+      const serialized = JSON.stringify(value);
+      if(serialized !== lastValue || options.onlyOnce){
+        lastValue = serialized;
+        callback({
+          val:()=>value == null ? value : JSON.parse(JSON.stringify(value)),
+          exists:()=>value !== null && value !== undefined
+        });
+      }
+      if(options.onlyOnce) stop();
+    }catch(error){
+      if(errorCallback && !errorReported) errorCallback(error);
+      errorReported = true;
+      if(options.onlyOnce) stop();
+    }finally{
+      busy = false;
+    }
+  };
 
-  storageBucket:
-    "bsn-2a-notes.firebasestorage.app",
+  void poll();
+  if(!options.onlyOnce) timer = setInterval(poll, 1200);
+  return stop;
+}
 
-  messagingSenderId:
-    "991210260962",
+function onDisconnect(){
+  return { remove:()=>Promise.resolve() };
+}
 
-  appId:
-    "1:991210260962:web:8f6a886c7478be096991bb"
-
-};
-
-
-const app =
-  initializeApp(
-    firebaseConfig
-  );
-
-
-/* =========================================================
-   FIREBASE APP CHECK
-   Protects cloud Gemini / Firebase AI Logic requests.
-========================================================= */
-const appCheck = initializeAppCheck(app,{
-  provider:new ReCaptchaEnterpriseProvider("6Lf62-ktAAAAAE0n0ymxM2Oiuook4DCHjOPILX7d"),
-  isTokenAutoRefreshEnabled:true
-});
-
-
-const db =
-  getDatabase(app);
-
-const storage = getStorage(app);
-
-// Firebase AI Logic — cloud-hosted Gemini only.
-// No Worker URL, proxy token, or on-device inference is used.
-const aiLogic = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens:true });
-
-
+function serverTimestamp(){
+  return Date.now();
+}
 
 /* =========================================================
    OFFLINE-FIRST STORAGE + SYNC
    Keeps a local copy on the device and queues changes while
-   offline. Firebase is synchronized automatically on reconnect.
+   the PC server is unavailable.
 ========================================================= */
 
 const OFFLINE_DB_NAME = "BSN2AGroup4Offline";
@@ -3510,6 +3520,7 @@ let offlineDB = null;
 const offlineMemory = {};
 const offlineListeners = {};
 let offlineSyncing = false;
+let offlineQueueErrorAt = 0;
 
 function openOfflineDB(){
   return new Promise((resolve,reject)=>{
@@ -3613,35 +3624,33 @@ function splitOfflinePath(path){
 }
 
 function applyQueuedOperation(data, operation){
-  const parts = splitOfflinePath(operation.path);
-  if(!parts.collection) return data;
+  const parts = String(operation.path || "").split("/").filter(Boolean);
+  if(!parts.length) return data;
+  const relative = parts.slice(1);
+  let result = cloneOffline(data || {}) || {};
 
-  if(parts.key){
-    if(operation.type === "remove"){
-      delete data[parts.key];
-      return data;
-    }
-
-    if(!data[parts.key] || typeof data[parts.key] !== "object"){
-      data[parts.key] = {};
-    }
-
-    if(operation.type === "set"){
-      data[parts.key] = cloneOffline(operation.data) || {};
-    }
-
-    if(operation.type === "update"){
-      Object.assign(data[parts.key], cloneOffline(operation.data) || {});
-    }
-
-    return data;
+  if(!relative.length){
+    if(operation.type === "remove") return {};
+    if(operation.type === "set") return cloneOffline(operation.data) || {};
+    if(operation.type === "update") return Object.assign(result, cloneOffline(operation.data) || {});
+    return result;
   }
 
-  if(operation.type === "set"){
-    return cloneOffline(operation.data) || {};
+  let parent = result;
+  for(const part of relative.slice(0,-1)){
+    if(!parent[part] || typeof parent[part] !== "object") parent[part] = {};
+    parent = parent[part];
   }
-
-  return data;
+  const last = relative[relative.length-1];
+  if(operation.type === "remove"){
+    delete parent[last];
+  }else if(operation.type === "set"){
+    parent[last] = cloneOffline(operation.data);
+  }else if(operation.type === "update"){
+    const existing = parent[last] && typeof parent[last] === "object" ? parent[last] : {};
+    parent[last] = Object.assign(existing, cloneOffline(operation.data) || {});
+  }
+  return result;
 }
 
 async function saveOfflineCollection(collection,data){
@@ -3694,6 +3703,14 @@ async function notifyOfflineChange(collection){
 }
 
 async function queueOfflineOperation(type,path,data){
+  const normalizedPath = normalizeLocalPath(path);
+  if(!normalizedPath && type === "update"){
+    for(const [relativePath,value] of Object.entries(data || {})){
+      await queueOfflineOperation(value === null ? "remove" : "set", relativePath, value);
+    }
+    return {type,path:"",data:normalizeOffline(data),queuedAt:Date.now()};
+  }
+
   const normalized = normalizeOffline(data);
   const operation = {
     type,
@@ -3717,9 +3734,7 @@ async function queueOfflineOperation(type,path,data){
   await saveOfflineCollection(collection,local);
   await notifyOfflineChange(collection);
 
-  if(navigator.onLine){
-    flushOfflineQueue();
-  }
+  void flushOfflineQueue();
 
   return operation;
 }
@@ -3753,7 +3768,7 @@ async function offlinePush(collection,data){
 }
 
 async function purgeStaleLayoutQueue(collection, remote){
-  if(!navigator.onLine || !['notes','memorize'].includes(collection)) return;
+  if(LOCAL_ONLY || !navigator.onLine || !['notes','memorize'].includes(collection)) return;
   try{
     const remoteEntries=Object.values(remote||{});
     const remoteLayoutTime=remoteEntries.reduce((max,item)=>Math.max(max,Number(item?.layoutUpdatedAt||0)),0);
@@ -3780,9 +3795,8 @@ async function offlineOnValue(collection,callback){
   const local = await getOfflineCollection(collection);
   const onlineAuthoritativeCollections = new Set(["notes","memorize","noteLayout","memorizeLayout"]);
 
-  // While online, Firebase is authoritative for shared notes and their layout.
-  // IndexedDB is used as the fallback only when the app is actually offline.
-  if(!navigator.onLine || !onlineAuthoritativeCollections.has(collection)){
+  // Load the browser cache immediately, then replace it with the PC server copy.
+  if(LOCAL_ONLY || !navigator.onLine || !onlineAuthoritativeCollections.has(collection)){
     callback({
       val:()=>cloneOffline(local),
       exists:()=>Object.keys(local || {}).length > 0
@@ -3795,13 +3809,12 @@ async function offlineOnValue(collection,callback){
       async snapshot=>{
         let remote = snapshot.val() || {};
 
-        // Old builds could leave queued note-order updates in IndexedDB.
-        // Those stale operations must never override Firebase's current layout.
-        if(collection === "notes" && navigator.onLine){
+        // Cloud-only layout cleanup is kept out of local PC mode.
+        if(!LOCAL_ONLY && collection === "notes" && navigator.onLine){
           await purgeQueuedNoteOrderOperations();
           await purgeStaleLayoutQueue("notes", remote);
         }
-        if(collection === "memorize" && navigator.onLine){
+        if(!LOCAL_ONLY && collection === "memorize" && navigator.onLine){
           await purgeStaleLayoutQueue("memorize", remote);
         }
         const queue = await idbAll("queue");
@@ -3819,9 +3832,7 @@ async function offlineOnValue(collection,callback){
         pending.forEach(op=>{
           const opData = op?.data || {};
 
-          // Never allow an older queued layout write from IndexedDB to beat
-          // the newer Firebase layout. This is the key protection against
-          // "resetting" to the old position after refresh/device changes.
+          // Keep queued local edits when the PC server is unavailable.
           const isItemLayoutOp =
             (collection === "notes" || collection === "memorize") &&
             (Object.prototype.hasOwnProperty.call(opData,"order") ||
@@ -3863,12 +3874,10 @@ async function offlineOnValue(collection,callback){
           exists:()=>Object.keys(remote || {}).length > 0
         });
 
-        if(navigator.onLine){
-          flushOfflineQueue();
-        }
+        void flushOfflineQueue();
       },
       error=>{
-        console.warn("Firebase listener unavailable; using local data.",error);
+        console.warn("PC server listener unavailable; using saved local data.",error);
       }
     );
   }catch(error){
@@ -3877,30 +3886,27 @@ async function offlineOnValue(collection,callback){
 }
 
 async function flushOfflineQueue(){
-  if(offlineSyncing || !navigator.onLine) return;
-
+  if(offlineSyncing) return;
   offlineSyncing = true;
-
   try{
     const queue = await idbAll("queue");
-
     for(const operation of queue.sort((a,b)=>a.id-b.id)){
-      if(!navigator.onLine) break;
-
       try{
-        const target = ref(db,operation.path);
-
+        const query = new URLSearchParams({path:operation.path});
+        const headers = {"Content-Type":"application/json"};
         if(operation.type === "set"){
-          await set(target,operation.data);
+          await localRequest("/data",{method:"PUT",headers,body:JSON.stringify({path:operation.path,value:operation.data})});
         }else if(operation.type === "update"){
-          await update(target,operation.data);
+          await localRequest("/data",{method:"PATCH",headers,body:JSON.stringify({path:operation.path,value:operation.data})});
         }else if(operation.type === "remove"){
-          await remove(target);
+          await localRequest("/data?" + query.toString(),{method:"DELETE"});
         }
-
         await idbDelete("queue",operation.id);
       }catch(error){
-        console.warn("Sync paused; will retry later.",error);
+        if(Date.now()-offlineQueueErrorAt>10000){
+          console.warn("Local PC server is unavailable; changes remain queued on this device.",error);
+          offlineQueueErrorAt=Date.now();
+        }
         break;
       }
     }
@@ -3947,15 +3953,13 @@ function updateOfflineStatus(){
   const box = document.getElementById("offlineStatus");
   const text = document.getElementById("offlineStatusText");
   if(!box || !text) return;
-
-  if(navigator.onLine){
+  box.classList.remove("syncing");
+  if(localServerReachable){
     box.classList.remove("offline");
-    box.classList.remove("syncing");
-    text.textContent = "Online";
+    text.textContent = "Saved on this PC";
   }else{
     box.classList.add("offline");
-    box.classList.remove("syncing");
-    text.textContent = "Offline • saved on device";
+    text.textContent = "PC server unavailable • saved on this device";
   }
 }
 
@@ -4798,13 +4802,13 @@ window.openAINoteBuilder=function(target){
   const preview=document.getElementById("ai2Preview");
   document.getElementById("ai2Title").textContent=ai2Target==="memorize" ? "✨ AI School Note Builder" : "✨ AI Nursing Note Builder";
   document.getElementById("ai2Subtitle").textContent=ai2Target==="memorize"
-    ? "Cloud-hosted Gemini AI. Turn pasted lectures, slides, reviewer material, or rough notes into a cleaner study-ready draft."
-    : "Cloud-hosted Gemini AI. Turn pasted nursing/clinical text into a clearer nursing note draft.";
+    ? "On-device AI (not configured yet). Turn pasted lectures, slides, reviewer material, or rough notes into a cleaner study-ready draft."
+    : "On-device AI (not configured yet). Turn pasted nursing/clinical text into a clearer nursing note draft.";
   source.value="";
   preview.innerHTML="";
   document.getElementById("ai2TitleHint").value="";
   document.getElementById("ai2CategoryHint").value="";
-  ai2Status("☁️ Cloud AI ready. Nothing is saved until you review the draft.");
+  ai2Status("☁️ Local AI is not configured yet. Notes can still be added and edited on this PC.");
   modal.classList.add("show");
   setTimeout(()=>source.focus(),60);
 };
@@ -4865,32 +4869,12 @@ window.generateAINote=async function(){
 
   const sourceDateRefs=ai2ExtractDateReferences(source);
   ai2Status(sourceDateRefs.length
-    ? "✨ Cloud Gemini is cleaning the note and preserving "+sourceDateRefs.length+" date/schedule reference(s)…"
-    : "✨ Cloud Gemini is cleaning and organizing the note…");
+    ? "✨ Preparing a local AI draft and preserving "+sourceDateRefs.length+" date/schedule reference(s)…"
+    : "✨ Preparing a local AI draft…");
   const preview=document.getElementById("ai2Preview");
   preview.innerHTML="<div style='color:var(--muted);'>Generating draft…</div>";
 
   try{
-    const model=getGenerativeModel(aiLogic,{
-      mode:InferenceMode.ONLY_IN_CLOUD,
-      inCloudParams:{
-        model:"gemini-3.5-flash-lite",
-        systemInstruction:ai2SystemInstruction(ai2Target),
-        generationConfig:{
-          responseMimeType:"application/json",
-          responseSchema:{
-            type:"object",
-            properties:{
-              title:{type:"string"},
-              category:{type:"string"},
-              html:{type:"string"}
-            },
-            required:["title","category","html"]
-          }
-        }
-      }
-    });
-
     const prompt=[
       "Transform the following source into the requested note draft.",
       titleHint ? "Preferred title: "+titleHint : "No title hint was supplied.",
@@ -4901,9 +4885,14 @@ window.generateAINote=async function(){
       "SOURCE TEXT END"
     ].join("\n");
 
-    const result=await model.generateContent(prompt);
-    const raw=result?.response?.text?.() || "";
-    if(!raw.trim()) throw new Error("The cloud AI returned an empty response.");
+    const response=await localRequest("/ai",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({systemInstruction:ai2SystemInstruction(ai2Target),prompt})
+    });
+    const generated=await response.json();
+    const raw=String(generated.text||"");
+    if(!raw.trim()) throw new Error("The local AI returned an empty response.");
 
     const parsed=JSON.parse(raw);
     ai2Draft={
@@ -4914,14 +4903,14 @@ window.generateAINote=async function(){
 
     ai2Draft.html=ai2Sanitize(ai2AppendMissingDates(ai2Draft.html,sourceDateRefs));
 
-    if(!ai2Draft.html) throw new Error("The cloud AI returned no usable note content.");
+    if(!ai2Draft.html) throw new Error("The local AI returned no usable note content.");
 
     preview.innerHTML="<h3 style='margin-top:0;'>"+esc(ai2Draft.title)+"</h3>"+
       (ai2Draft.category ? "<div class='note-category'>"+esc(ai2Draft.category)+"</div>" : "")+
       ai2Draft.html;
     ai2Status("✅ Draft ready. Review it carefully, then use Draft in Editor.");
   }catch(error){
-    console.error("Firebase AI Logic note generation failed:",error);
+    console.error("Local AI note generation failed:",error);
     preview.innerHTML="";
 
     const code=String(error?.code||"").trim();
@@ -4930,15 +4919,7 @@ window.generateAINote=async function(){
       ? " ["+code+"] "+rawMessage
       : rawMessage;
 
-    if(code.includes("APP_CHECK") || /app.?check/i.test(rawMessage)){
-      ai2Status("❌ Firebase App Check rejected the AI request."+details+" Make sure the BSN 2A Notes web app is registered with the production Fraud Defense/reCAPTCHA Enterprise provider and that Firebase AI Logic App Check is enforced.",true);
-    }else if(/permission|forbidden|403/i.test(code+" "+rawMessage)){
-      ai2Status("❌ Firebase rejected the Gemini request."+details+" Check Firebase Console → AI Services → AI Logic and confirm the Gemini Developer API setup is completed.",true);
-    }else if(/not.?found|api.*disabled|failed.?precondition|unavailable/i.test(code+" "+rawMessage)){
-      ai2Status("❌ Firebase AI Logic is not fully enabled yet."+details+" Complete Firebase Console → AI Services → AI Logic → Get started → Gemini Developer API.",true);
-    }else{
-      ai2Status("❌ Cloud Gemini error."+details,true);
-    }
+    ai2Status("⚠️ "+(rawMessage || "Local AI is not configured yet."),true);
   }
 };
 
@@ -5309,7 +5290,7 @@ function renderNotes(){
         notesData[noteId].html = updated;
         try{
           const payload={html:updated,updatedAt:Date.now()};
-          if(navigator.onLine) await update(ref(db),{[`notes/${noteId}/html`]:updated,[`notes/${noteId}/updatedAt`]:payload.updatedAt});
+          if(LOCAL_ONLY || navigator.onLine) await update(ref(db),{[`notes/${noteId}/html`]:updated,[`notes/${noteId}/updatedAt`]:payload.updatedAt});
           else await offlineUpdate(`notes/${noteId}`, payload);
         }catch(err){
           console.error("Could not save checkbox state", err);
@@ -5410,24 +5391,11 @@ async function saveNoteOrder(order){
   const payload={order:order.slice(),updatedAt:Date.now(),version:9};
   noteLayoutOrder=order.slice();
   try{
-    if(navigator.onLine){
-      await set(ref(db,"noteLayout"),payload);
-      await clearQueuedLayoutOps("notes");
-      const legacyUpdates={};
-      order.forEach((id,index)=>{
-        legacyUpdates["notes/"+id+"/order"]=index;
-        legacyUpdates["notes/"+id+"/layoutUpdatedAt"]=payload.updatedAt;
-      });
-      await update(ref(db),legacyUpdates);
-      await saveOfflineCollection("noteLayout",payload);
-      renderNotes();
-    }else{
-      await offlineSet("noteLayout",payload);
-      renderNotes();
-    }
+    await offlineSet("noteLayout",payload);
+    renderNotes();
   }catch(error){
     console.error("Could not save note order",error);
-    alert("The note position could not be saved. Please check your Firebase connection/permissions.");
+    alert("Could not save note order. Changes are queued on this device; check that the local PC server is running.");
   }
 }
 
@@ -5554,16 +5522,16 @@ async function insertImageFileIntoEditor(file, sourceLabel="Pasted image"){
   try{
     if(status) status.textContent = `${sourceLabel}: preparing image…`;
 
-    // IMPORTANT: insert the image locally FIRST. Do not wait for Firebase Storage.
+    // Insert the image locally first. Do not wait for a server upload.
     // A slow/blocked Storage request must never make the clipboard paste appear stuck.
     const dataUrl = await resizePastedImage(file, 1600, 0.82);
     editor.focus();
     insertNoteImageHtml(dataUrl, file.name || sourceLabel);
-    if(status) status.textContent = "Image pasted. Uploading a shared copy…";
+    if(status) status.textContent = "Image pasted. Saving a copy on this PC…";
 
     // Upload in the background. If Storage is unavailable, the embedded image
     // remains in the editor and will still be saved with the note.
-    if(navigator.onLine && typeof uploadFileToStorage === "function"){
+    if(typeof uploadFileToStorage === "function"){
       try{
         const blob = dataUrlToBlob(dataUrl);
         const imageFile = new File([blob], file.name || `note-image-${Date.now()}.jpg`, {type:blob.type || "image/jpeg"});
@@ -5580,7 +5548,7 @@ async function insertImageFileIntoEditor(file, sourceLabel="Pasted image"){
           target.dataset.storagePath = uploaded.storagePath || "";
           target.dataset.sharedImage = "true";
         }
-        if(status) status.textContent = `Added ${file.name || sourceLabel} • shared with the group`;
+        if(status) status.textContent = `Added ${file.name || sourceLabel} • saved on this PC`;
       }catch(uploadError){
         console.warn("Image Storage upload failed; keeping the embedded image.", uploadError);
         if(status) status.textContent = "Image pasted. Shared upload unavailable, but the image is still in the note.";
@@ -5733,7 +5701,6 @@ async function insertNoteDroppedFile(file){
   const status=document.getElementById("noteImageUploadStatus"), editor=document.getElementById("richNoteEditor");
   if(!editor)return;
   if(/^image\//i.test(file.type||"")){await insertImageFileIntoEditor(file,"Dropped image");return;}
-  if(!navigator.onLine){if(status)status.textContent="PDFs and other attachments need internet access to upload.";alert("PDFs and other attachments need internet access to upload. Please reconnect and drop the file again.");return;}
   try{
     if(status)status.textContent="Uploading "+(file.name||"file")+"…";
     const uploaded=await uploadFileToStorage(file,"group4-note-files");
@@ -5743,7 +5710,7 @@ async function insertNoteDroppedFile(file){
   }catch(error){
     console.error("Could not upload note attachment:",error);
     if(status)status.textContent="Attachment upload failed.";
-    alert("Could not upload "+(file.name||"that file")+". Check your internet connection and Firebase Storage permissions.");
+    alert("Could not upload "+(file.name||"that file")+". Make sure the local PC server is running.");
   }
 }
 window.handleNoteFileSelection=async function(event){
@@ -5841,7 +5808,7 @@ window.saveNoteEditor = async function(){
         html:htmlContent,
         updatedAt:Date.now()
       };
-      if(navigator.onLine){
+      if(LOCAL_ONLY || navigator.onLine){
         await update(ref(db,"notes/"+editingNoteId),notePayload);
       }else{
         await offlineUpdate("notes/"+editingNoteId,notePayload);
@@ -5851,7 +5818,7 @@ window.saveNoteEditor = async function(){
       if(!noteLayoutOrder.includes(String(editingNoteId))){
         noteLayoutOrder.push(String(editingNoteId));
         const layoutPayload = {order:noteLayoutOrder.slice(), updatedAt:Date.now(), version:4};
-        if(navigator.onLine){
+        if(LOCAL_ONLY || navigator.onLine){
           await update(ref(db,"noteLayout"), layoutPayload);
           await saveOfflineCollection("noteLayout", layoutPayload);
         }else{
@@ -5869,7 +5836,7 @@ window.saveNoteEditor = async function(){
       let newNoteId;
       const createdAt = Date.now();
 
-      if(navigator.onLine){
+      if(LOCAL_ONLY || navigator.onLine){
         const newRef = push(ref(db,"notes"));
         newNoteId = newRef.key;
         await set(newRef,{
@@ -5898,7 +5865,7 @@ window.saveNoteEditor = async function(){
       noteLayoutOrder.push(String(newNoteId));
       const layoutPayload = {order:noteLayoutOrder.slice(), updatedAt:Date.now(), version:4};
 
-      if(navigator.onLine){
+      if(LOCAL_ONLY || navigator.onLine){
         await update(ref(db), {noteLayout:layoutPayload});
         await saveOfflineCollection("noteLayout", layoutPayload);
       }else{
@@ -5912,7 +5879,7 @@ window.saveNoteEditor = async function(){
   }catch(error){
 
     console.error(error);
-    alert("Could not save the note. Check your Firebase permissions.");
+    alert("Could not save the note. Make sure the local PC server is running.");
 
   }
 };
@@ -5937,7 +5904,7 @@ async function(id){
   noteLayoutOrder = noteLayoutOrder.filter(noteId => String(noteId) !== String(id));
   const layoutPayload = {order:noteLayoutOrder.slice(), updatedAt:Date.now(), version:4};
 
-  if(navigator.onLine){
+  if(LOCAL_ONLY || navigator.onLine){
     await update(ref(db), {
       [`notes/${id}`]: null,
       noteLayout: layoutPayload
@@ -6024,7 +5991,7 @@ function renderMemorize(){
       memorizeData[id].html=updated;
       try{
         const payload={html:updated,updatedAt:Date.now()};
-        if(navigator.onLine) await update(ref(db,`memorize/${id}`),payload);
+        if(LOCAL_ONLY || navigator.onLine) await update(ref(db,`memorize/${id}`),payload);
         else await offlineUpdate(`memorize/${id}`,payload);
       }catch(err){ console.error('Could not save School Note checkbox state',err); }
     });
@@ -6089,24 +6056,11 @@ async function saveMemoOrder(order){
   const payload={order:order.slice(),updatedAt:Date.now(),version:9};
   memorizeLayoutOrder=order.slice();
   try{
-    if(navigator.onLine){
-      await set(ref(db,'memorizeLayout'),payload);
-      await clearQueuedLayoutOps('memorize');
-      const legacyUpdates={};
-      order.forEach((id,index)=>{
-        legacyUpdates["memorize/"+id+"/order"]=index;
-        legacyUpdates["memorize/"+id+"/layoutUpdatedAt"]=payload.updatedAt;
-      });
-      await update(ref(db),legacyUpdates);
-      await saveOfflineCollection("memorizeLayout",payload);
-      renderMemorize();
-    }else{
-      await offlineSet("memorizeLayout",payload);
-      renderMemorize();
-    }
+    await offlineSet("memorizeLayout",payload);
+    renderMemorize();
   }catch(error){
-    console.error('Could not save School Notes order',error);
-    alert('The School Notes position could not be saved. Please check your Firebase connection/permissions.');
+    console.error("Could not save School Note order",error);
+    alert("Could not save study-material order. Changes are queued on this device; check that the local PC server is running.");
   }
 }
 
@@ -6162,7 +6116,7 @@ async function insertMemoImageFile(file){
     const dataUrl=await resizePastedImage(file,1800,0.86);
     insertMemoImageHtml(dataUrl,file.name||'Slide');
     if(status) status.textContent='Slide added. Saving with the material…';
-    if(navigator.onLine && typeof uploadFileToStorage==='function'){
+    if(typeof uploadFileToStorage==='function'){
       try{
         const blob=dataUrlToBlob(dataUrl);
         const imageFile=new File([blob],file.name||`slide-${Date.now()}.jpg`,{type:blob.type||'image/jpeg'});
@@ -6327,13 +6281,13 @@ window.saveMemoEditor=async function(){
       const existing=memorizeData[editingMemoId] || {};
       const payload={title,category,type,link,html,updatedAt};
       // Never touch `order` when editing. Position is shared and independent.
-      if(navigator.onLine) await update(ref(db,`memorize/${editingMemoId}`),payload);
+      if(LOCAL_ONLY || navigator.onLine) await update(ref(db,`memorize/${editingMemoId}`),payload);
       else await offlineUpdate(`memorize/${editingMemoId}`,payload);
     }else{
       const currentOrder = getOrderedMemoEntries().map(([id])=>String(id));
       let newId;
 
-      if(navigator.onLine){
+      if(LOCAL_ONLY || navigator.onLine){
         const newRef=push(ref(db,'memorize'));
         newId=newRef.key;
         await set(newRef,{
@@ -6355,7 +6309,7 @@ window.saveMemoEditor=async function(){
       memorizeLayoutOrder.push(String(newId));
 
       const layoutPayload={order:memorizeLayoutOrder.slice(),updatedAt:Date.now(),version:1};
-      if(navigator.onLine){
+      if(LOCAL_ONLY || navigator.onLine){
         await update(ref(db),{memorizeLayout:layoutPayload});
         await saveOfflineCollection("memorizeLayout",layoutPayload);
       }else{
@@ -6369,7 +6323,7 @@ window.saveMemoEditor=async function(){
 window.deleteMemo=async function(id){
   if(!isAdmin || !confirm('Delete this School Note?')) return;
   try{
-    if(navigator.onLine){
+    if(LOCAL_ONLY || navigator.onLine){
       await remove(ref(db,`memorize/${id}`));
 
       const remainingOrder=(memorizeLayoutOrder||[])
@@ -7571,10 +7525,18 @@ window.enableNoteImageViewer=enableNoteImageViewer;
 function renderFiles(){const box=document.getElementById("filesList");box.innerHTML="";const entries=Object.entries(filesData||{}).sort((a,b)=>Number(a[1]?.createdAt||0)-Number(b[1]?.createdAt||0));if(!entries.length){box.innerHTML=`<div class="empty">No clinical files added yet.</div>`;return;}entries.forEach(([id,f])=>{const e=document.createElement("div");e.className="file-card";const source=f.downloadURL||f.url||"";e.innerHTML=`<div class="file-icon">${fileTypeIcon(f.mimeType,f.name||f.title)}</div><h3>${esc(f.title||f.name||"Clinical File")}</h3>${f.description?`<p>${esc(cleanText(f.description))}</p>`:""}${f.name?`<p class="file-meta">${esc(f.name)}${f.size?` • ${esc(formatFileSize(f.size))}`:""}</p>`:""}${source?`<div class="form-buttons" style="margin-top:10px;"><button class="btn primary" onclick="previewFile('${id}')">📖 View in Website</button><a class="btn" href="${esc(safeFileUrl(source))}" target="_blank" rel="noopener">${f.downloadURL?"Open / Download":"Open Link"}</a></div>`:""}${isAdmin?`<div class="note-actions"><button class="btn danger" onclick="deleteFile('${id}')">Delete</button></div>`:""}`;box.appendChild(e);});}
 let selectedStorageFile=null;
 window.handleFileStorageSelection=function(event){selectedStorageFile=event.target.files?.[0]||null;const s=document.getElementById("fileUploadStatus");if(s)s.textContent=selectedStorageFile?`Selected: ${selectedStorageFile.name} • ${formatFileSize(selectedStorageFile.size)}`:"No local file selected.";};
-async function uploadFileToStorage(file,folder){const cleanName=String(file.name||"file").replace(/[^a-zA-Z0-9._-]+/g,"_");const path=`${folder}/${Date.now()}_${Math.random().toString(36).slice(2,9)}_${cleanName}`;const target=storageRef(storage,path);const result=await uploadBytes(target,file,{contentType:file.type||"application/octet-stream"});const url=await getDownloadURL(result.ref);return {downloadURL:url,storagePath:path,mimeType:file.type||"application/octet-stream",name:file.name||cleanName,size:file.size||0};}
+async function uploadFileToStorage(file,folder){
+  const query=new URLSearchParams({folder,name:file.name||"file"});
+  const response=await localRequest("/uploads?"+query.toString(),{
+    method:"POST",
+    headers:{"Content-Type":file.type||"application/octet-stream"},
+    body:file
+  });
+  return response.json();
+}
 
 
-window.addFile = async function(){if(!isAdmin)return;const title=document.getElementById("fileTitle").value.trim(),url=document.getElementById("fileUrl").value.trim(),description=document.getElementById("fileDescription").value.trim(),file=selectedStorageFile,status=document.getElementById("fileUploadStatus");if(!title&&!file){alert("Please enter a file title or select a file.");return;}if(!url&&!file){alert("Add a file from your device or enter a file URL.");return;}try{let uploaded={};if(file){if(status)status.textContent="Uploading file…";uploaded=await uploadFileToStorage(file,"group4-files");}await offlinePush("files",{title:title||file.name,url:url||"",description,...uploaded,createdAt:Date.now()});["fileTitle","fileUrl","fileDescription"].forEach(id=>document.getElementById(id).value="");const input=document.getElementById("fileStorageInput");if(input)input.value="";selectedStorageFile=null;if(status)status.textContent="File added successfully.";}catch(error){console.error(error);if(status)status.textContent="Upload failed.";alert("The file could not be uploaded. Check your internet connection and Firebase Storage permissions.");}};
+window.addFile = async function(){if(!isAdmin)return;const title=document.getElementById("fileTitle").value.trim(),url=document.getElementById("fileUrl").value.trim(),description=document.getElementById("fileDescription").value.trim(),file=selectedStorageFile,status=document.getElementById("fileUploadStatus");if(!title&&!file){alert("Please enter a file title or select a file.");return;}if(!url&&!file){alert("Add a file from your device or enter a file URL.");return;}try{let uploaded={};if(file){if(status)status.textContent="Uploading file…";uploaded=await uploadFileToStorage(file,"group4-files");}await offlinePush("files",{title:title||file.name,url:url||"",description,...uploaded,createdAt:Date.now()});["fileTitle","fileUrl","fileDescription"].forEach(id=>document.getElementById(id).value="");const input=document.getElementById("fileStorageInput");if(input)input.value="";selectedStorageFile=null;if(status)status.textContent="File added successfully.";}catch(error){console.error(error);if(status)status.textContent="Upload failed.";alert("The file could not be uploaded. Make sure the local PC server is running.");}};
 
 
 window.deleteFile =
@@ -7725,7 +7687,7 @@ renderAll();
 
 
 async function migrateLegacyLayoutsOnce(){
-  if(!navigator.onLine) return;
+  if(LOCAL_ONLY && !localServerReachable) return;
   try{
     const once=path=>new Promise(resolve=>onValue(ref(db,path),snap=>resolve(snap),{onlyOnce:true}));
     const ns=await once("noteLayout"); const nv=ns.val();
